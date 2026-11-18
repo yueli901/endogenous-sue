@@ -10,6 +10,7 @@ import importlib.util
 import sys
 import time
 import traceback
+import unittest
 from pathlib import Path
 from unittest import SkipTest
 
@@ -23,6 +24,29 @@ def load(path: Path):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _run_case(stem: str, case: type):
+    """Run one TestCase class method by method, reporting each like a module-level test."""
+    passed = failed = skipped = 0
+    failures = []
+    for test in unittest.defaultTestLoader.loadTestsFromTestCase(case):
+        label = f"{stem}.{case.__name__}.{test._testMethodName}"
+        result = unittest.TestResult()
+        started = time.perf_counter()
+        test.run(result)
+        seconds = time.perf_counter() - started
+        if result.skipped:
+            skipped += 1
+            print(f"  SKIP  {label}  ({result.skipped[0][1]})", flush=True)
+        elif result.failures or result.errors:
+            failed += 1
+            failures.append((label, (result.failures or result.errors)[0][1]))
+            print(f"  FAIL  {label}  ({seconds:.2f}s)", flush=True)
+        else:
+            passed += 1
+            print(f"  PASS  {label}  ({seconds:.2f}s)", flush=True)
+    return passed, failed, skipped, failures
 
 
 def main(argv=None):
@@ -39,9 +63,19 @@ def main(argv=None):
             print(f"  SKIP  {path.stem}  ({exc})", flush=True)
             continue
         for name in sorted(vars(module)):
+            item = getattr(module, name)
+            if (isinstance(item, type) and issubclass(item, unittest.TestCase)
+                    and item.__module__ == module.__name__):
+                # Test classes, which pytest collects and an earlier version of this runner did not: it
+                # reported a suite with every class-based test silently left out as passing.
+                outcome = _run_case(path.stem, item)
+                passed, failed, skipped = (passed + outcome[0], failed + outcome[1],
+                                           skipped + outcome[2])
+                failures.extend(outcome[3])
+                continue
             if not name.startswith("test_"):
                 continue
-            fn = getattr(module, name)
+            fn = item
             if not callable(fn):
                 continue
             started = time.perf_counter()

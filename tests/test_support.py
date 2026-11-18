@@ -165,3 +165,38 @@ def test_the_path_excess_margin_ignores_links_no_flow_can_stand_at():
     single = np.zeros_like(od)
     single[0, 1] = od[0, 1] if od[0, 1] > 0 else 1.0
     assert path_excess_margin(topo, potential, single) >= path_excess_margin(topo, potential, od)
+
+
+def test_structural_ties_are_the_links_into_a_zone_that_departs_back_at_zero_cost():
+    """Transit permitted, zone one joined to two through nodes by zero-cost connector pairs.
+
+    Toward the other zone, both through nodes sit at potential one and so does zone one, so every link
+    between them is tied. The two connectors into zone one are structural: admitting either closes a
+    cycle with the zone's forced departure connector. The two through links are genuine ties: either can
+    be admitted alone.
+    """
+    from endogenous_sue.subnetwork import structural_ties
+    tail = np.array([0, 2, 0, 3, 2, 3, 2, 3])
+    head = np.array([2, 0, 3, 0, 3, 2, 1, 1])
+    fft = np.array([0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0])
+    topo = Topology.build(tail, head, fft, 4, 2, first_thru=1)
+    assert not topo.no_thru and topo.zero_dep_conn
+    column = potentials(topo, fft)[:, 1]
+    inert = structural_ties(topo, column, 1, 1e-10)
+    assert set(np.flatnonzero(inert)) == {1, 3}
+    margin = isolation_margin(topo, potentials(topo, fft))
+    # The genuine ties (links 4 and 5) still hold the margin at zero; the structural ones are not the
+    # reason.
+    assert margin == 0.0
+
+
+def test_structural_ties_leave_the_margin_on_chicago_sketch_to_the_genuine_gaps():
+    net, _ = corpus.load("Chicago-Sketch")
+    arrays = NetworkArrays.from_dict(net)
+    topo = arrays.topology()
+    pot = potentials(topo, arrays.fft)
+    from endogenous_sue.subnetwork import structural_ties
+    d = 0
+    inert = structural_ties(topo, pot[:, d], d, 1e-10)
+    assert int(inert.sum()) == arrays.n_zones - 1
+    assert np.all(topo.head[inert] < topo.n_zones)

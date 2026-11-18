@@ -25,7 +25,22 @@ DISPLAY_NAME = {
     "chicago-regional": "Chicago-Regional",
 }
 
-PALETTE = ["#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9", "#000000"]
+#: What each model is called wherever a table or a figure names it, so that the two cannot drift apart
+#: and neither drifts from the text. The benchmark is named by where its support comes from, as the
+#: endogenous support is: "fixed support" would also describe every support the theory holds fixed.
+ARM_NAME = {
+    "fixed": "free-flow support",
+    "practical": "endogenous support (ours), practical route",
+    "exact": "endogenous support (ours), exact route",
+    "pathbased": "path-based logit",
+    "full": "full-graph model",
+}
+
+#: The authors' standing figure palette, in its fixed order. A figure takes colours from the front: the
+#: models use the first four and the diameter figure's four networks the same four. Those four are
+#: separated under every colour-vision deficiency (worst pair 9.9 in OKLab units for deuteranopia). The
+#: last two are near-identical reds, so no figure may draw more than six series from this list.
+PALETTE = ["#0098B2", "#2B63A8", "#2B7421", "#731A73", "#82578E", "#A82B2B", "#AF1B2F", "#E87B1E"]
 
 RC_PARAMS = {
     "font.size": 8, "axes.labelsize": 8, "axes.titlesize": 8.5,

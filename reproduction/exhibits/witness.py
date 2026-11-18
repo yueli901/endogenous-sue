@@ -80,17 +80,36 @@ def enumerate_orderings(mu):
             records.append(dict(record, status="cyclic support", reproduces_itself=False))
             continue
 
-        induced = active_for_dest(TOPO, potentials(TOPO, _cost(x))[:, DESTINATION], DESTINATION)
+        column = potentials(TOPO, _cost(x))[:, DESTINATION]
+        induced = active_for_dest(TOPO, column, DESTINATION)
         agrees = bool(np.array_equal(assumed, induced))
+        disagreeing = np.flatnonzero(assumed != induced)
         record.update(status="solved", loading_residual=residual,
                       demand_routed=float(x[:3].sum()), demand_total=float(OD.sum()),
                       reproduces_itself=agrees,
-                      links_disagreeing=[witness.ARC_LABELS[i]
-                                         for i in np.flatnonzero(assumed != induced)])
+                      links_disagreeing=[witness.ARC_LABELS[i] for i in disagreeing],
+                      violation_margin=_violation_margin(column, disagreeing))
         if agrees:
             fixed_points.append(record)
         records.append(record)
     return records, fixed_points
+
+
+def _violation_margin(column, disagreeing):
+    """Largest potential gap over the links on which the assumed and induced supports disagree.
+
+    A candidate fails to reproduce itself either because a link it holds is not strictly efficient at
+    its own cost or because a link it omits is. A disagreement on a link whose gap is exactly zero is a
+    link the candidate holds but which is tied at its own cost, and a small perturbation could restore
+    it; a disagreement with a nonzero gap is strictly signed and survives perturbation. The failure of
+    the candidate is robust as soon as one disagreeing link has a nonzero gap (proof14, Theorem E), so
+    the statistic is the largest gap over the disagreeing links. Null when the candidate reproduces
+    itself.
+    """
+    if disagreeing.size == 0:
+        return None
+    gap = column[TOPO.tail[disagreeing]] - column[TOPO.head[disagreeing]]
+    return float(np.max(np.abs(gap)))
 
 
 def _solve_on_masks(prepared, mu, iterations, tolerance=1e-13):
@@ -120,7 +139,7 @@ def enumerate_subsets(mu, iterations=2000):
         forced |= 1 << int(link)
 
     examined = solved = cyclic = fixed = 0
-    fixed_masks = []
+    fixed_masks, margins = [], []
     for bits in range(1, 1 << TOPO.n_links):
         examined += 1
         if bits & forced != forced:
@@ -133,13 +152,17 @@ def enumerate_subsets(mu, iterations=2000):
             continue
         solved += 1
         x = _solve_on_masks(prepared, mu, iterations)
-        induced = active_for_dest(TOPO, potentials(TOPO, _cost(x))[:, DESTINATION], DESTINATION)
+        column = potentials(TOPO, _cost(x))[:, DESTINATION]
+        induced = active_for_dest(TOPO, column, DESTINATION)
         if np.array_equal(induced, mask):
             fixed += 1
             fixed_masks.append([witness.ARC_LABELS[i] for i in np.flatnonzero(mask)])
+        else:
+            margins.append(_violation_margin(column, np.flatnonzero(induced != mask)))
     return dict(n_subsets=examined, n_subsets_missing_arrival=examined - solved - cyclic,
                 n_subsets_cyclic=cyclic, n_subsets_solved=solved,
-                n_subset_fixed_points=fixed, subset_fixed_points=fixed_masks)
+                n_subset_fixed_points=fixed, subset_fixed_points=fixed_masks,
+                smallest_violation_margin=(min(margins) if margins else None))
 
 
 def main(argv=None):

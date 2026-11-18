@@ -11,6 +11,11 @@ belong in one table.
 *Convergence.* A record that stopped on an iteration limit is not a result, and is reported so that no
 table can quote it as one. The frozen-support solve is checked too: it can exhaust its iterations or fall
 back to averaging and still return a flow, so the method it used is read as well as the flag it set.
+A comparison arm that stopped before its tolerance (the full-graph reference or the path-based model
+of a consistency row) is listed apart: the row's own arms are results all the same, and the table
+builder marks the cell and draws no comparison on it. That holds only for the sinks whose tables
+carry the mark. Anywhere else the arm is what the record reports, and a record whose arm stopped short
+did not converge.
 
 *Coverage.* Every exhibit declares the cells it must produce. A sink missing any of them is a failure and
 not an absence: a run that silently skipped a network passes every check that looks only at the rows it
@@ -41,15 +46,22 @@ sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
 from endogenous_sue import config
-from endogenous_sue.config import EXCLUDED_NETWORKS, EXHIBIT_CELLS, GATE_REVISION
-from reproduction.exhibits.records import sink_paths
+from endogenous_sue.config import (
+    COMPARATOR_REVISION,
+    EXCLUDED_NETWORKS,
+    EXHIBIT_CELLS,
+    GATE_REVISION,
+    TAU_EXHIBITS,
+)
+from reproduction.exhibits.records import STOPPED_SHORT_STATUSES, sink_paths
 
 RESULTS = REPO_ROOT / "results" / "reproduce"
 MACRO_PATTERN = re.compile(r"\\newcommand\{\\([A-Z][A-Z]+)\}\{(.*)\}\s*$")
 
 #: The sinks the manuscript is built from.
 SINKS = ["corpus_sweep", "certificate_sweep", "support_comparison", "full_graph",
-         "convergence", "solution_set", "witness"]
+         "convergence", "solution_set", "witness", "screen", "consistency", "regimes", "inventory",
+         "certificate_tau", "sensitivity", "scale", "scale_trace"]
 
 #: Sinks that declare no cell set, with the reason. Every other exhibit is checked against
 #: ``config.EXHIBIT_CELLS``.
@@ -62,12 +74,63 @@ def read(path: Path) -> list[dict]:
     return [json.loads(line) for line in open(path) if line.strip()]
 
 
+#: Sinks produced by the full-graph comparator. They carry the comparator revision as well as the gate
+#: revision, because the comparator's destination rule changed on 2026-11-11 while the solver's did not,
+#: and rows from the two comparator rules are no more comparable than rows from two gate revisions.
+COMPARATOR_SINKS = ("full_graph", "screen", "consistency", "regimes", "sensitivity")
+
+
+#: What identifies a cell in the sinks a rerun appends to. Only the sharpness-keyed sinks of the
+#: revision are listed: their cells are rerun in place (the certificate cells that took a repaired
+#: branch, the comparison after the exact route has deposited its flows), and a sink not listed here
+#: is read whole, as before.
+RERUN_KEYS = {
+    "screen": ("network", "tau"),
+    "consistency": ("network", "tau"),
+    "regimes": ("network", "tau"),
+    "certificate_tau": ("network", "tau"),
+    "sensitivity": ("network", "tau", "pathbased_k"),
+    "scale": ("network", "tau"),
+    "scale_trace": ("network", "tau"),
+}
+
+
+def current_rows(name, records):
+    """The rows a table reads, and how many earlier rows of the same cells they replace.
+
+    A sink is append-only, so a cell that is rerun holds its earlier row and its later one, and the
+    table builder reads the last written (``build_tables.latest_tau``). The checks below have to judge
+    those same rows. Judging the earlier ones as well would report a cell as unconverged, or a sink as
+    mixing revisions, on the strength of a row that nothing reads any more. A row is replaced only by
+    a later row of its own cell, so a cell that was not rerun keeps its row and is judged on it.
+    """
+    key = RERUN_KEYS.get(name)
+    if key is None:
+        return records, 0
+    last = {}
+    for position, record in enumerate(records):
+        if all(record.get(field) is not None for field in key):
+            last[tuple(record[field] for field in key)] = position
+    keep = set(last.values())
+    current = [record for position, record in enumerate(records)
+               if position in keep or not all(record.get(field) is not None for field in key)]
+    return current, len(records) - len(current)
+
+
 def check_vintage(name, records):
     revisions = sorted({record.get("gate_revision") for record in records})
     if len(revisions) > 1:
         return [f"{name}: records from {len(revisions)} gate revisions in one file, {revisions}"], []
     if revisions and revisions[0] != GATE_REVISION:
         return [f"{name}: gate revision {revisions[0]!r} is not the current {GATE_REVISION!r}"], []
+    if name in COMPARATOR_SINKS:
+        comparator = sorted({str(record.get("comparator_revision")) for record in records})
+        if len(comparator) > 1:
+            return [f"{name}: records from {len(comparator)} comparator revisions in one file, "
+                    f"{comparator}"], []
+        if comparator and comparator[0] != COMPARATOR_REVISION:
+            return [f"{name}: comparator revision {comparator[0]!r} is not the current "
+                    f"{COMPARATOR_REVISION!r}"], []
     return [], []
 
 
@@ -117,6 +180,18 @@ def check_settings(name, records):
 INCOMPLETE_POLISH = ("newton_krylov_incomplete", "damped_averaging", "time budget")
 
 
+#: Sinks whose tables mark a comparison arm that stopped short and draw no comparison on its cell
+#: (``build_tables._distance_table`` and the dichotomy figure). In any other sink the arm's status is
+#: the status of what the record reports: the first submission's full-graph rows are of that kind, and
+#: 15 of their 20 solves stopped at the limit while the tables built from them quoted every one.
+ARMS_MARKED_BY_TABLES = ("consistency",)
+
+
+def _cell_key(name) -> str:
+    """The grid a sink's cells are declared on, which is also how a cell is named in a message."""
+    return "tau" if name in TAU_EXHIBITS else "mu"
+
+
 def check_convergence(name, records):
     """Records that claim an equilibrium without having reached one.
 
@@ -128,8 +203,10 @@ def check_convergence(name, records):
     """
     unconverged = []
     unresolved = []
+    short = []
+    key_name = _cell_key(name)
     for record in records:
-        cell = f"{record.get('network', '?')} mu={record.get('mu', '?')}"
+        cell = f"{record.get('network', '?')} {key_name}={record.get(key_name, '?')}"
         if record.get("unresolved") is True:
             unresolved.append(cell)
             continue
@@ -146,6 +223,15 @@ def check_convergence(name, records):
                 unconverged.append(f"{cell} ({key})")
             if key.endswith("_converged") and value is False:
                 unconverged.append(f"{cell} ({key})")
+            if key.endswith("_status") and value in STOPPED_SHORT_STATUSES:
+                arm = f"{cell} ({key[:-len('_status')]} {value})"
+                (short if name in ARMS_MARKED_BY_TABLES else unconverged).append(arm)
+    if short:
+        # Printed, like the unresolved cells and for the same reason: it is a recorded outcome of an
+        # arm the row is compared with, and the row is not defective for it.
+        listed = ", ".join(short[:6]) + ("" if len(short) <= 6 else ", and more")
+        print(f"  {len(short)} comparison arm(s) stopped before their tolerance; the tables mark "
+              f"these cells and draw no comparison on them ({listed})")
     if unresolved:
         # Printed rather than returned. Under the manuscript gate both slots of this check escalate to
         # problems, and an unresolved cell is neither a problem nor a warning: it is the recorded
@@ -169,19 +255,20 @@ def check_coverage(name, records):
                     f"{name}: declares no cell set in config.EXHIBIT_CELLS, so nothing says what it "
                     f"was meant to produce"]
 
-    held = {(record["network"], float(record["mu"])) for record in records
-            if record.get("network") is not None and record.get("mu") is not None}
+    key = _cell_key(name)
+    held = {(record["network"], float(record[key])) for record in records
+            if record.get("network") is not None and record.get(key) is not None}
     wanted = {(network, float(mu)) for network, mu in declared}
     missing = sorted(wanted - held)
     extra = sorted(cell for cell in held - wanted if cell[0] not in EXCLUDED_NETWORKS)
 
     problems, warnings = [], []
     if missing:
-        listed = "; ".join(f"{network} mu={mu:g}" for network, mu in missing[:6])
+        listed = "; ".join(f"{network} {key}={value:g}" for network, value in missing[:6])
         problems.append(f"{name}: {len(missing)} of {len(wanted)} declared cell(s) absent ({listed}"
                         + (", and more)" if len(missing) > 6 else ")"))
     if extra:
-        listed = "; ".join(f"{network} mu={mu:g}" for network, mu in extra[:6])
+        listed = "; ".join(f"{network} {key}={value:g}" for network, value in extra[:6])
         warnings.append(f"{name}: {len(extra)} cell(s) present but not declared ({listed}"
                         + (", and more)" if len(extra) > 6 else ")"))
     return problems, warnings
@@ -192,11 +279,18 @@ def flow_manifest(root: Path) -> dict:
     return json.loads(path.read_text()).get("files", {}) if path.exists() else {}
 
 
+#: The fields under which a record names a deposited flow it was computed against, with the field
+#: holding that flow's digest. The trace of the scale cell measures every stage against the flow the
+#: scale exhibit returned, so its row names that flow the way a certificate row names its own.
+REFERENCED_FLOW_FIELDS = (("flow_file", "flow_sha256"), ("settled_flow_file", "settled_flow_sha256"))
+
+
 def check_referenced_flows(name, records, root: Path = RESULTS):
     manifest = flow_manifest(root)
     problems, warnings, unchecked = [], [], 0
-    for record in records:
-        named = record.get("flow_file")
+    for record, (file_field, digest_field) in ((record, fields) for record in records
+                                               for fields in REFERENCED_FLOW_FIELDS):
+        named = record.get(file_field)
         if not named:
             continue
         path = root / "flows" / named
@@ -211,10 +305,10 @@ def check_referenced_flows(name, records, root: Path = RESULTS):
         else:
             unchecked += 1
             continue
-        if not record.get("flow_sha256"):
+        if not record.get(digest_field):
             warnings.append(f"{name}: {record.get('network')} mu={record.get('mu')} names {named} "
-                            "but carries no flow_sha256")
-        elif digest != record["flow_sha256"]:
+                            f"but carries no {digest_field}")
+        elif digest != record[digest_field]:
             problems.append(f"{name}: {record.get('network')} mu={record.get('mu')} was computed "
                             f"against a different version of {named}")
     if unchecked:
@@ -323,10 +417,14 @@ def main(argv=None):
             message = f"{name}: absent, so nothing derived from it can be checked"
             (problems if args.strict else warnings).append(message)
             continue
-        records = [record for path in paths for record in read(path)]
+        records, replaced = current_rows(name, [record for path in paths for record in read(path)])
         checked += 1
         shards = "" if len(paths) == 1 else f" across {len(paths)} shards"
         print(f"checked {name}.jsonl: {len(records)} records{shards}")
+        if replaced:
+            # Stated, never silent: these rows are still in the files and nothing below looked at them.
+            print(f"  {replaced} earlier row(s) of rerun cells set aside, each replaced by a later row "
+                  f"of the same cell")
         for check in (check_vintage, check_settings, check_convergence, check_coverage,
                       check_referenced_flows):
             found, noted = (check(name, records, root) if check is check_referenced_flows

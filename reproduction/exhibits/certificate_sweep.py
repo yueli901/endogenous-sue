@@ -31,10 +31,11 @@ sys.path.insert(0, str(_ROOT / "src"))
 from dataclasses import replace
 
 from endogenous_sue import corpus
-from endogenous_sue.certificate import certify
+from endogenous_sue.certificate import certify, violating_pairs
 from endogenous_sue.config import (
     DIRECT_FACE_CELLS,
     DIRECT_FACE_ENVELOPE_WINDOWS,
+    DIRECT_FACE_TAU_CELLS,
     FACE_CELL,
     TIE_TOLERANCE,
     DeadlineReached,
@@ -48,7 +49,12 @@ from endogenous_sue.network import (
 )
 from endogenous_sue.preflight import cost_is_increasing
 from endogenous_sue.shortestpath import potentials
-from endogenous_sue.subnetwork import active_for_dest, exclusion_margin
+from endogenous_sue.subnetwork import (
+    active_for_dest,
+    eligible_links,
+    exclusion_margin,
+    structural_ties,
+)
 from endogenous_sue.tied import contested_pairs, solve_face_admissible
 from endogenous_sue.tied.faces import solve_face_ladder
 from reproduction.exhibits.records import RESULTS, Exhibit, allocated_cores, peak_rss_mb
@@ -60,9 +66,23 @@ MIXTURE_WEIGHT_EPSILON = 1e-12
 
 
 def tie_inventory(topo, od, potential, cost, tie_tolerance):
-    """Tied and excluded pairs at one cost, with the margins the theory is stated with."""
+    """Tied and excluded pairs at one cost, with the margins the theory is stated with.
+
+    Eligibility is the package's own (:func:`endogenous_sue.subnetwork.eligible_links`). Until
+    2026-11-11 this function excluded a foreign centroid's incoming links whether or not the data forbid
+    transit, which on a network whose nodes are all zones (Sioux Falls, Eastern-Massachusetts) leaves no
+    eligible link at all: every deposited inventory on those networks reads zero tied and zero excluded
+    pairs, including the relaxed Sioux Falls cell at mu=0.5 with a 16-support mixture. The deposited
+    rows are not patched; `reproduction/exhibits/inventory.py` recomputes the inventory from the
+    deposited certified flows under the corrected gating.
+
+    Structural ties (`subnetwork.structural_ties`: tied links whose admission would close a cycle of
+    level forced links, which never resolve and are never admissible) are counted separately and not as
+    eligibility ties.
+    """
     tied_pairs, tied_links = 0, set()
     excluded, smallest_tie_cost = 0, np.inf
+    structural_pairs = 0
     tail, head, n_zones = topo.tail, topo.head, topo.n_zones
     for d in range(n_zones):
         if od[:, d].sum() <= 0.0:
@@ -71,10 +91,10 @@ def tie_inventory(topo, od, potential, cost, tie_tolerance):
         finite = np.isfinite(column[tail]) & np.isfinite(column[head])
         gap = np.zeros(topo.n_links)
         np.subtract(column[tail], column[head], out=gap, where=finite)
-        eligible = finite & ~((head < n_zones) & (head != d)) & (tail != d) & (head != d)
-        if topo.zero_dep_conn:
-            eligible &= ~((tail < n_zones) & (tail != d))
-        tied = eligible & (np.abs(gap) <= tie_tolerance)
+        eligible = eligible_links(topo, column, d)
+        structural = structural_ties(topo, column, d, tie_tolerance)
+        structural_pairs += int(structural.sum())
+        tied = eligible & (np.abs(gap) <= tie_tolerance) & ~structural
         away = eligible & (gap < -tie_tolerance)
         tied_pairs += int(tied.sum())
         tied_links.update(np.flatnonzero(tied).tolist())
@@ -85,6 +105,7 @@ def tie_inventory(topo, od, potential, cost, tie_tolerance):
     # quantity the approximation bound is stated with and it is reported by two exhibits.
     margin = exclusion_margin(topo, potential, od, tie_tolerance)
     return dict(n_tied_pairs=tied_pairs, n_tied_links=len(tied_links), n_excluded=excluded,
+                n_structural_ties=structural_pairs,
                 exclusion_margin=None if not np.isfinite(margin) else float(margin),
                 smallest_tie_cost=None if not np.isfinite(smallest_tie_cost) else smallest_tie_cost)
 
@@ -176,6 +197,132 @@ def direct_face(net, od, mu, x0, contested, base_masks, settings,
     return x, record
 
 
+def rebuild_mixture(arrays, topo, od, potential, tied_record, base_masks):
+    """The supports and weights a face solve recorded, rebuilt as the certificate reads them.
+
+    One definition, used by the row's certificate and by the test that closes a directly entered face,
+    so the face is closed against exactly the mixture that will be graded.
+    """
+    mixture = []
+    carried: dict = {}
+    # The base each support is stated against comes from the solve, not from here. The
+    # accelerating routes search against a copy of the base with links pinned in and out and
+    # pass that copy down, so rebuilding on the inclusion scheme's base drops the links
+    # pinned in and restores the ones pinned out. Every cell solved through the pattern route
+    # failed its independent certificate that way, at a mixture residual of 1e-2 on a flow
+    # whose own residual was 1e-15.
+    listed = tied_record.get("support_base") or {}
+    working = {}
+    for d in base_masks:
+        links = listed.get(str(d), listed.get(d))
+        if links is None:
+            working[d] = base_masks[d].copy()
+            continue
+        mask = np.zeros(arrays.n_links, dtype=bool)
+        if len(links):
+            mask[np.asarray(links, dtype=int)] = True
+        working[d] = mask
+    for d, added, weight in tied_record["vertex_mixture"]:
+        mask = working[int(d)].copy()
+        for link in added:
+            mask[int(link)] = True
+        mixture.append((int(d), mask, float(weight)))
+        carried[int(d)] = carried.get(int(d), 0.0) + float(weight)
+    # The mass a destination's listed vertices do not carry sits on its base support, which
+    # every admissible resolution contains. The accelerating routes return only the vertices
+    # that add links and hold that remainder separately, so rebuilding from the listed
+    # vertices alone loads less flow than the solve produced: ten of the fourteen cells this
+    # sweep called uncertified were that, not a failed certificate. SiouxFalls at mu=0.5 read
+    # a mixture residual of 7.965e-01 and reads 6.352e-16 with the remainder restored.
+    # Taken as a deficit rather than from the recorded base weight because the ladder route
+    # lists its base vertices among the others, where a recorded weight would double-count.
+    # Over every destination the solve recorded a base mass for, not only those its
+    # mixture names. A destination the route pinned but did not split carries its whole flow
+    # on the base the solve loaded and appears in no vertex entry at all; taking the deficit
+    # only over the named ones leaves it to the fall-through below, which rebuilds it on the
+    # strict support of the final cost and discards the pinning. Four of Berlin-Tiergarten
+    # mu=1's eight contested destinations were exactly that, which is why recording the
+    # pinned base correctly changed nothing until this loop was widened.
+    #
+    # The deficit rather than the recorded mass, because the ladder lists its base vertices
+    # among the others: there the deficit is zero and a recorded mass would double-count.
+    for d in sorted(int(key) for key in (tied_record.get("base_weight") or {})):
+        if d not in working:
+            continue
+        deficit = 1.0 - carried.get(d, 0.0)
+        if deficit > MIXTURE_WEIGHT_EPSILON:
+            mixture.append((d, working[d].copy(), deficit))
+    for d in range(arrays.n_zones):
+        if od[:, d].sum() > 0.0 and d not in {entry[0] for entry in mixture}:
+            mixture.append((d, active_for_dest(topo, potential[:, d], d), 1.0))
+    return mixture
+
+
+def _closure_checkpoint(checkpoint, added):
+    """Where a regrown face keeps its state: named for the pairs added, never for the round.
+
+    The ladder restores a stored search without checking that its tie set is the one being asked for,
+    so two different faces of one cell must not share a file.
+    """
+    if checkpoint is None:
+        return None
+    path = Path(checkpoint)
+    tag = hashlib.blake2b(repr(sorted(added)).encode(), digest_size=5).hexdigest()
+    return path.with_name(f"{path.stem}_closure{tag}{path.suffix}")
+
+
+def closed_direct_face(net, od, mu, x0, contested, base_masks, settings, arrays, topo,
+                       progress=None, deadline=None, checkpoint=None):
+    """Enter the ladder directly and grow the face until its own cost refuses nothing outside it.
+
+    The ladder answers the face it is given. Whether the answer is admissible is a separate question:
+    the cost of the solved flow can refuse a link the base carries, or make strictly efficient a link
+    the base omits, and such a pair lies outside the face, where the search cannot move it. A pair the
+    solved cost refuses is one whose efficiency changes with the flow the face carries, which is what
+    a tie is. So it joins the face, to be weighed, and the ladder is entered again. It is never
+    assigned a side: assigning sides is what the pair walk's reopening does, and at tau 1 it alternated
+    on SiouxFalls (4, 2 and 4 pairs) and grew on Anaheim (2, 3 and 5) until its cap, after which this
+    route re-solved the original face and returned the answer already refused.
+
+    The face only grows and the pairs are finitely many, so the loop ends by itself, and the cell's
+    time budget bounds it like everything else in the cell. The first entry is the call this function
+    replaced, with the same pairs, base and checkpoint: a face that is admissible at once is
+    reproduced exactly, and its row does not change.
+
+    Returns the flow, the record, and the pairs and base the record's mixture is stated against, which
+    the caller needs in order to rebuild that mixture.
+    """
+    pairs = sorted({(int(d), int(link)) for d, link in contested})
+    masks = {d: np.asarray(mask).copy() for d, mask in base_masks.items()}
+    added: list = []
+    while True:
+        x, record = direct_face(net, od, mu, x0, pairs, masks, settings, progress=progress,
+                                deadline=deadline,
+                                checkpoint=checkpoint if not added
+                                else _closure_checkpoint(checkpoint, added))
+        refused: list = []
+        if not record.get("certified_face"):
+            break
+        potential = potentials(topo, arrays.cost(np.maximum(x, 0.0)))
+        mixture = rebuild_mixture(arrays, topo, od, potential, record, masks)
+        refused = violating_pairs(topo, [(d, mask) for d, mask, _ in mixture], potential,
+                                  tolerance=settings.residual_tolerance)
+        fresh = sorted({(d, link) for d, link, _ in refused} - set(pairs))
+        if not fresh:
+            break
+        for d, link in fresh:
+            if d in masks:
+                masks[d][link] = False
+        pairs = sorted(set(pairs) | set(fresh))
+        added.extend(fresh)
+        if progress is not None:
+            progress(f"the solved face's cost refuses {len(fresh)} pair(s) outside it; they join the "
+                     f"face, now {len(pairs)} pairs: {fresh[:6]}" + ("..." if len(fresh) > 6 else ""))
+    record = dict(record, closure_added_pairs=[[d, link] for d, link in added],
+                  inadmissible_pairs=[[d, link, gap] for d, link, gap in refused])
+    return x, record, pairs, masks
+
+
 def _sibling_checkpoint(checkpoint):
     """Where the post-polish face keeps its state, beside the cell's own rather than in it."""
     if checkpoint is None:
@@ -242,8 +389,10 @@ def main(argv=None, exhibit_name: str = "certificate_sweep"):
             # whose supports keep arriving the recurrence test waits for something the face does not
             # need: Chicago-Sketch at mu=1 has produced 441,722 of them and its envelope did not move
             # over eight thousand iterations. The rule is empirical and is recorded as what was observed.
+            direct = (name, exhibit.grid_value(name, mu)) in (DIRECT_FACE_CELLS if exhibit.grid == "mu"
+                                                              else DIRECT_FACE_TAU_CELLS)
             cell_settings = (replace(settings, envelope_stable_windows=DIRECT_FACE_ENVELOPE_WINDOWS)
-                             if (name, mu) in DIRECT_FACE_CELLS else settings)
+                             if direct else settings)
             try:
                 inclusion = solve_inclusion(net, od, mu, cell_settings, checkpoint=checkpoint,
                                             deadline=exhibit.deadline, progress=report)
@@ -309,7 +458,7 @@ def main(argv=None, exhibit_name: str = "certificate_sweep"):
                     try:
                         x, _, tied_record = solve_face_admissible(
                             net, od, mu, polished.x, moved, moved_base, settings,
-                            tie_tolerance=TIE_TOLERANCE, progress=report,
+                            tie_tolerance=TIE_TOLERANCE, use_complete=False, progress=report,
                             deadline=exhibit.deadline,
                             checkpoint=_sibling_checkpoint(checkpoint))
                     except DeadlineReached as reached:
@@ -325,12 +474,13 @@ def main(argv=None, exhibit_name: str = "certificate_sweep"):
                     route = "post-polish face fallback"
                     tied_record = dict(tied_record, post_polish_fallback=True,
                                        post_polish_pairs=len(moved))
-            elif (name, mu) in DIRECT_FACE_CELLS:
+            elif (name, exhibit.grid_value(name, mu)) in (DIRECT_FACE_CELLS if exhibit.grid == "mu"
+                                                          else DIRECT_FACE_TAU_CELLS):
                 report(f"{len(contested)} contested pairs; entering the ladder directly")
                 try:
-                    x, tied_record = direct_face(net, od, mu, inclusion.x, contested, base_masks,
-                                                 settings, progress=report,
-                                                 deadline=exhibit.deadline, checkpoint=checkpoint)
+                    x, tied_record, contested, base_masks = closed_direct_face(
+                        net, od, mu, inclusion.x, contested, base_masks, settings, arrays, topo,
+                        progress=report, deadline=exhibit.deadline, checkpoint=checkpoint)
                 except DeadlineReached as reached:
                     exhibit.to_be_continued(name, mu, f"tied face: {reached}")
                     continue
@@ -342,10 +492,14 @@ def main(argv=None, exhibit_name: str = "certificate_sweep"):
                 route = tied_record["route"]
             else:
                 report(f"{len(contested)} contested pairs; solving the tied face")
+                # No complete rung on this route either, for the reason `direct_face` gives, and here
+                # it is reached even from the probes, where it takes no face and so tests nothing about
+                # the pattern probed. On Anaheim's 914 links its ten levels take about sixteen hours,
+                # with no deadline and no saved state, so a cell that enters it outlives every wall.
                 try:
                     x, _, tied_record = solve_face_admissible(
                         net, od, mu, inclusion.x, contested, base_masks, settings,
-                        tie_tolerance=TIE_TOLERANCE, progress=report,
+                        tie_tolerance=TIE_TOLERANCE, use_complete=False, progress=report,
                         deadline=exhibit.deadline, checkpoint=checkpoint,
                         measure_dimension=((name, mu) == FACE_CELL))
                 except DeadlineReached as reached:
@@ -367,8 +521,8 @@ def main(argv=None, exhibit_name: str = "certificate_sweep"):
                     report(f"the solved face still carries {len(refused)} pair(s) its own cost "
                            f"refuses; re-entering the ladder directly, without the pair walk")
                     try:
-                        direct_x, direct_record = direct_face(
-                            net, od, mu, inclusion.x, contested, base_masks, settings,
+                        direct_x, direct_record, direct_pairs, direct_masks = closed_direct_face(
+                            net, od, mu, inclusion.x, contested, base_masks, settings, arrays, topo,
                             progress=report, deadline=exhibit.deadline,
                             checkpoint=_sibling_checkpoint(checkpoint))
                     except DeadlineReached as reached:
@@ -381,6 +535,9 @@ def main(argv=None, exhibit_name: str = "certificate_sweep"):
                             x, tied_record = direct_x, dict(
                                 direct_record, escalated_from_walk=True,
                                 walk_refused_pairs=refused)
+                            # The mixture below is rebuilt against the face that was solved, which
+                            # the closure may have grown past the one the inclusion scheme handed on.
+                            contested, base_masks = direct_pairs, direct_masks
 
                 residual = float(tied_record["flow_residual"])
                 method = tied_record["phase"]
@@ -391,58 +548,7 @@ def main(argv=None, exhibit_name: str = "certificate_sweep"):
             # Recorded, never enforced. See the note in reproduction/exhibits/corpus_sweep.py.
             flat_by_convention, flat_despite_cost, smallest_derivative = cost_is_increasing(arrays, x)
             if contested and tied_record.get("vertex_mixture"):
-                mixture = []
-                carried: dict = {}
-                # The base each support is stated against comes from the solve, not from here. The
-                # accelerating routes search against a copy of the base with links pinned in and out and
-                # pass that copy down, so rebuilding on the inclusion scheme's base drops the links
-                # pinned in and restores the ones pinned out. Every cell solved through the pattern route
-                # failed its independent certificate that way, at a mixture residual of 1e-2 on a flow
-                # whose own residual was 1e-15.
-                listed = tied_record.get("support_base") or {}
-                working = {}
-                for d in base_masks:
-                    links = listed.get(str(d), listed.get(d))
-                    if links is None:
-                        working[d] = base_masks[d].copy()
-                        continue
-                    mask = np.zeros(arrays.n_links, dtype=bool)
-                    if len(links):
-                        mask[np.asarray(links, dtype=int)] = True
-                    working[d] = mask
-                for d, added, weight in tied_record["vertex_mixture"]:
-                    mask = working[int(d)].copy()
-                    for link in added:
-                        mask[int(link)] = True
-                    mixture.append((int(d), mask, float(weight)))
-                    carried[int(d)] = carried.get(int(d), 0.0) + float(weight)
-                # The mass a destination's listed vertices do not carry sits on its base support, which
-                # every admissible resolution contains. The accelerating routes return only the vertices
-                # that add links and hold that remainder separately, so rebuilding from the listed
-                # vertices alone loads less flow than the solve produced: ten of the fourteen cells this
-                # sweep called uncertified were that, not a failed certificate. SiouxFalls at mu=0.5 read
-                # a mixture residual of 7.965e-01 and reads 6.352e-16 with the remainder restored.
-                # Taken as a deficit rather than from the recorded base weight because the ladder route
-                # lists its base vertices among the others, where a recorded weight would double-count.
-                # Over every destination the solve recorded a base mass for, not only those its
-                # mixture names. A destination the route pinned but did not split carries its whole flow
-                # on the base the solve loaded and appears in no vertex entry at all; taking the deficit
-                # only over the named ones leaves it to the fall-through below, which rebuilds it on the
-                # strict support of the final cost and discards the pinning. Four of Berlin-Tiergarten
-                # mu=1's eight contested destinations were exactly that, which is why recording the
-                # pinned base correctly changed nothing until this loop was widened.
-                #
-                # The deficit rather than the recorded mass, because the ladder lists its base vertices
-                # among the others: there the deficit is zero and a recorded mass would double-count.
-                for d in sorted(int(key) for key in (tied_record.get("base_weight") or {})):
-                    if d not in working:
-                        continue
-                    deficit = 1.0 - carried.get(d, 0.0)
-                    if deficit > MIXTURE_WEIGHT_EPSILON:
-                        mixture.append((d, working[d].copy(), deficit))
-                for d in range(arrays.n_zones):
-                    if od[:, d].sum() > 0.0 and d not in {entry[0] for entry in mixture}:
-                        mixture.append((d, active_for_dest(topo, potential[:, d], d), 1.0))
+                mixture = rebuild_mixture(arrays, topo, od, potential, tied_record, base_masks)
             else:
                 mixture = None
 
@@ -459,14 +565,14 @@ def main(argv=None, exhibit_name: str = "certificate_sweep"):
             flow_digest = None
             flow_bytes = None
             if exhibit.args.keep_flows:
-                deposited = FLOWS / f"{name}_mu{mu:g}.npz"
+                deposited = FLOWS / f"{exhibit.cell_label(name, mu)}.npz"
                 np.savez_compressed(deposited, x=x)
                 blob = deposited.read_bytes()
                 flow_digest = hashlib.sha256(blob).hexdigest()[:16]
                 flow_bytes = len(blob)
 
             exhibit.emit(dict(
-                exhibit="certificate_sweep", network=name, mu=mu,
+                exhibit=exhibit.name, network=name, mu=mu,
                 n_nodes=arrays.n_nodes, n_zones=arrays.n_zones, n_links=arrays.n_links,
                 n_contested=len(contested), route=route, method=method,
                 inclusion_iterations=inclusion.iterations,
@@ -488,6 +594,7 @@ def main(argv=None, exhibit_name: str = "certificate_sweep"):
                 face_reopen_rounds=tied_record.get("reopen_rounds"),
                 face_reopened_pairs=tied_record.get("reopened_pairs"),
                 escalated_from_walk=bool(tied_record.get("escalated_from_walk")),
+                face_closure_added_pairs=tied_record.get("closure_added_pairs"),
                 reason=certificate.reason, violations=certificate.violations,
                 worst_gap=certificate.worst_gap,
                 mixture_residual=certificate.mixture_residual,

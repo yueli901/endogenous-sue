@@ -16,7 +16,7 @@ import numpy as np
 
 from .config import FLOAT64_EXPONENT_HEADROOM, MIN_CAPACITY
 
-__all__ = ["bpr_cost", "bpr_cost_prime", "ratio_cap"]
+__all__ = ["bpr_cost", "bpr_cost_prime", "bpr_integral", "bpr_inverse", "bpr_conjugate", "ratio_cap"]
 
 
 def ratio_cap(power: np.ndarray) -> np.ndarray:
@@ -30,6 +30,57 @@ def bpr_cost(x: np.ndarray, fft: np.ndarray, cap: np.ndarray,
     """Link cost at flow ``x``."""
     ratio = np.clip(x / np.clip(cap, MIN_CAPACITY, None), 0.0, ratio_cap(power))
     return fft * (1.0 + b * ratio ** power)
+
+
+def bpr_integral(x: np.ndarray, fft: np.ndarray, cap: np.ndarray,
+                 b: np.ndarray, power: np.ndarray) -> np.ndarray:
+    """Integral of :func:`bpr_cost` from zero flow to ``x``, the Beckmann term of one link.
+
+    Closed form below the clamp. Above it the cost is constant, so the integral continues linearly,
+    which keeps this the exact integral of the clamped cost rather than of the unclamped formula.
+    """
+    capped = np.clip(cap, MIN_CAPACITY, None)
+    limit = ratio_cap(power)
+    ratio = x / capped
+    inside = np.minimum(ratio, limit)
+    below = fft * capped * (inside + b * inside ** (power + 1.0) / (power + 1.0))
+    excess = np.maximum(ratio - limit, 0.0) * capped
+    return below + fft * (1.0 + b * limit ** power) * excess
+
+
+def bpr_inverse(c: np.ndarray, fft: np.ndarray, cap: np.ndarray,
+                b: np.ndarray, power: np.ndarray) -> np.ndarray:
+    """The flow at which the cost is ``c``, on the unclamped branch, zero below free flow.
+
+    The cost-space programs of the full-graph and path-based models (proof14, Lemmas 2 and 4b) use
+    the inverse cost map as the gradient of the Beckmann conjugate. Links with ``b = 0`` have constant
+    cost and no inverse; they return zero, and a caller working in variable coordinates must leave
+    them out.
+    """
+    capped = np.clip(cap, MIN_CAPACITY, None)
+    positive = fft > 0.0
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ratio = np.where(positive, np.asarray(c, dtype=float) / np.where(positive, fft, 1.0) - 1.0, 0.0)
+        ratio = np.maximum(ratio, 0.0)
+        inside = np.where(b > 0.0, ratio / np.where(b > 0.0, b, 1.0), 0.0)
+    return capped * inside ** (1.0 / power)
+
+
+def bpr_conjugate(c: np.ndarray, fft: np.ndarray, cap: np.ndarray,
+                  b: np.ndarray, power: np.ndarray) -> np.ndarray:
+    """``integral from t_e(0) to c_e of t_e^{-1}(y) dy``, the Beckmann conjugate of one link.
+
+    With ``u = (c / fft - 1) / b`` this is ``cap * fft * b * u^(1 + 1/p) / (1 + 1/p)``. Zero below free
+    flow and on constant-cost links.
+    """
+    capped = np.clip(cap, MIN_CAPACITY, None)
+    positive = fft > 0.0
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ratio = np.where(positive, np.asarray(c, dtype=float) / np.where(positive, fft, 1.0) - 1.0, 0.0)
+        ratio = np.maximum(ratio, 0.0)
+        u = np.where(b > 0.0, ratio / np.where(b > 0.0, b, 1.0), 0.0)
+    exponent = 1.0 + 1.0 / power
+    return np.where((b > 0.0) & positive, capped * fft * b * u ** exponent / exponent, 0.0)
 
 
 def bpr_cost_prime(x: np.ndarray, fft: np.ndarray, cap: np.ndarray,

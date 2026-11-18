@@ -18,6 +18,7 @@ adopted whenever it does better by its own standard.
 from __future__ import annotations
 
 import time
+from functools import partial
 from hashlib import blake2b
 from itertools import combinations, product
 from pathlib import Path
@@ -350,7 +351,7 @@ def solve_tied(net: dict, od: np.ndarray, mu: float, x0: np.ndarray, contested: 
                tie_tolerance: float = TIE_TOLERANCE, tolerance: float = 1e-11,
                max_iterations: int = 300, single_pass: bool = False,
                warm_weights: dict | None = None, progress=None, deadline=None,
-               checkpoint=None, measure_dimension: bool = False):
+               checkpoint=None, measure_dimension: bool = False, use_complete: bool = True):
     """Solve the tied system and certify it. Returns the flow, the pair weights and a record.
 
     ``warm_weights`` optionally supplies starting marginals per contested pair, as returned by an earlier
@@ -364,6 +365,11 @@ def solve_tied(net: dict, od: np.ndarray, mu: float, x0: np.ndarray, contested: 
     it left rather than at the first round. A rung of the ladder is resumable too, through its own file
     beneath this one: each of its refinements writes the simplicial search's level, mesh and best point,
     so a face whose rung outlasts the budget continues rather than restarting.
+
+    ``use_complete`` reaches every ladder this call enters, the probes' ladders included. The last rung
+    is the one exception to the resumability above: it takes a start but no face, keeps no state and
+    checks no deadline. Entered from a probe it therefore tests nothing about the pattern probed, and a
+    caller that cannot afford it on its networks has to switch it off here, once, for every ladder.
     """
     tail, head, fft, cap, b, power, n_nodes, n_zones = unpack(net)
     arrays = (fft, cap, b, power, n_nodes, n_zones)
@@ -374,13 +380,14 @@ def solve_tied(net: dict, od: np.ndarray, mu: float, x0: np.ndarray, contested: 
         groups: dict = {}
         for d, link in contested:
             groups.setdefault(int(link), []).append(int(d))
+        probe = partial(solve_tied, use_complete=use_complete)
         found = _bracket_single_links(net, od, mu, x0, groups, base_masks, tie_tolerance,
-                                      settings, solve_tied, deadline=deadline, progress=progress)
+                                      settings, probe, deadline=deadline, progress=progress)
         if found is not None:
             return found
         if 1 < len(groups) <= PATTERN_MAX_GROUPS:
             found = _search_patterns(net, od, mu, x0, contested, groups, base_masks, tie_tolerance,
-                                     settings, solve_tied, topo, tail, head, arrays,
+                                     settings, probe, topo, tail, head, arrays,
                                      deadline=deadline, progress=progress)
             if found is not None:
                 return found
@@ -566,8 +573,8 @@ def solve_tied(net: dict, od: np.ndarray, mu: float, x0: np.ndarray, contested: 
             try:
                 ladder_x, ladder_w, ladder = solve_face_ladder(
                     topo, arrays, od, mu, demanded, base, tied, x, settings=settings,
-                    tie_tolerance=tie_tolerance, progress=progress, deadline=deadline,
-                    measure_dimension=measure_dimension,
+                    tie_tolerance=tie_tolerance, use_complete=use_complete, progress=progress,
+                    deadline=deadline, measure_dimension=measure_dimension,
                     checkpoint=_sibling(checkpoint, "face"))
             except (ValueError, RuntimeError) as exc:
                 ladder = dict(status=f"failed: {type(exc).__name__}: {str(exc)[:60]}",
@@ -611,8 +618,8 @@ def solve_tied(net: dict, od: np.ndarray, mu: float, x0: np.ndarray, contested: 
             try:
                 ladder_x, ladder_w, ladder = solve_face_ladder(
                     topo, arrays, od, mu, demanded, full_base, full, x0, settings=settings,
-                    tie_tolerance=tie_tolerance, progress=progress, deadline=deadline,
-                    measure_dimension=measure_dimension,
+                    tie_tolerance=tie_tolerance, use_complete=use_complete, progress=progress,
+                    deadline=deadline, measure_dimension=measure_dimension,
                     checkpoint=_sibling(checkpoint, "face"))
             except (ValueError, RuntimeError) as exc:
                 ladder = dict(status=f"failed: {type(exc).__name__}: {str(exc)[:80]}",

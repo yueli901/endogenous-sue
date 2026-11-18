@@ -31,11 +31,12 @@ from time import perf_counter
 
 import numpy as np
 
+from .certificate import exactness_certificate
 from .config import DEFAULTS, PARALLEL_MIN_WORK_LOADING, DeadlineReached, Settings
 from .loading import LoadingReport, load, load_parallel
 from .network import NetworkArrays
 from .shortestpath import potentials
-from .subnetwork import active_for_dest, isolation_margin
+from .subnetwork import active_for_dest
 
 __all__ = ["SupportRule", "Phase1Result", "Equilibrium", "InclusionResult", "PolishResult",
            "DeadlineReached", "PeriodicCheckpoint", "over_memory_ceiling", "save_checkpoint",
@@ -377,18 +378,16 @@ def solve_phase1(net: dict, od: np.ndarray, mu: float, settings: Settings = DEFA
             break
 
         if exact_stop and rebuild and iteration > 1 and rule is SupportRule.DAMPED:
+            # Theorem G of proof14: an exact strict equilibrium lies near x, with the support x's own
+            # cost induces, when the local-slope box condition closes. A first version took the slope at
+            # the corner of the ball holding x and its loading, which the theorem does not license (the
+            # equilibrium need not lie in that ball), and then handed phase two the dead-band support,
+            # which can differ from the certified one on links whose gap is below the band. Phase two now
+            # polishes on the support the test certified.
             current = potentials(topo, cost)
-            margin = isolation_margin(topo, current)
-            here = load(topo, od, mu, cost, current)
-            distance = float(np.linalg.norm(here - x))
-            # The modulus must bound the cost derivative over every flow the remaining error can reach,
-            # not only at the current iterate. The BPR derivative increases with flow, so evaluating it
-            # at the far corner of the ball that contains both iterates is an upper bound; taking it at
-            # ``x`` alone under-states it and lets the test fire before the theorem licenses it.
-            bound = (2.0 * (arrays.n_nodes - 1)
-                     * float(np.max(arrays.cost_prime(x + distance))) * distance)
-            if np.isfinite(margin) and bound < margin:
-                x = y
+            verdict = exactness_certificate(arrays, topo, od, mu, x, current)
+            if verdict["certified"]:
+                potential = current
                 result.converged, result.stopped_on = True, "exactness bound"
                 break
 

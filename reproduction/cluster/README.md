@@ -19,6 +19,16 @@ enough time and memory the sweeps can be run without a scheduler at all.
 The account is deliberately not written into a `#SBATCH` line. Those directives are read before any shell
 runs, so a variable there would never expand, and a hardcoded one publishes somebody's project code.
 
+## Two generic scripts
+
+`exhibit.slurm` runs one declared cell per array task for any exhibit; the exhibit is named by
+`EXHIBIT` and the array range is given on the command line. For the sharpness-keyed exhibits
+(`screen`, `consistency`, `regimes`, `certificate_tau`, `sensitivity`) the cell's grid value is a
+sharpness and the shard is named `_tau<value>`. `TIME_BUDGET` (seconds) makes the exhibit checkpoint
+and stop before the wall, `CELL_SECONDS` gives each cell its own budget, `EXTRA_ARGS` passes anything
+else through. `single.slurm` runs one exhibit over all its cells in one task, for the exhibits whose
+cells take seconds (the screen, the inventory, the witness, the regime table).
+
 ## Cells
 
 No job script repeats a network list. `../tools/cells.py` resolves an array index to a cell against the

@@ -24,15 +24,15 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .config import DEFAULTS, Settings
-from .loading import absorbing, load_destination
+from .config import DEFAULTS, TIE_TOLERANCE, Settings
+from .loading import absorbing, load, load_destination
 from .network import NetworkArrays, Topology
 from .shortestpath import potentials
-from .subnetwork import active_for_dest, kahn_order
+from .subnetwork import active_for_dest, isolation_margin, kahn_order
 
 __all__ = ["Certificate", "conservation_error", "admissibility_violations", "violating_pairs",
            "supports_from_potential",
-           "reload_on_own_support", "certify"]
+           "reload_on_own_support", "certify", "exactness_certificate"]
 
 
 @dataclass
@@ -245,3 +245,62 @@ def certify(net: dict, od: np.ndarray, mu: float, x: np.ndarray,
         conservation_relative=relative,
         detail=dict(n_supports=len(mixture), demand=demand),
     )
+
+
+def exactness_certificate(arrays: NetworkArrays, topo: Topology, od: np.ndarray, mu: float,
+                          x: np.ndarray, potential: np.ndarray | None = None,
+                          tolerance: float = TIE_TOLERANCE, growth: float = 2.0,
+                          points: int = 120) -> dict:
+    """Theorem G of `manuscript/proofs/proof14_phase_consistency.md` at a flow.
+
+    Tests whether an exact strict equilibrium exists near ``x``, with the support the flow's own cost
+    induces, using a slope bound that is local to ``x`` and justified by a box argument rather than the
+    global slope over the flow box, which on BPR costs is useless. With ``eps`` the residual of ``x``
+    against its loading on that support (variable links), the radius ``rho`` is searched on a geometric
+    grid for the first value at which the largest slope over the box, ``T(rho)``, times ``eps`` is below
+    the cost a link must gain or lose to leave the box, ``m(rho)``. Then the fixed-support equilibrium
+    lies inside the box and within ``T(rho) eps`` of ``x``'s cost, and it is an exact strict equilibrium
+    when ``2 L T(rho) eps`` is below the isolation margin, ``L`` being the node count less one.
+
+    Returns the verdict and every quantity it was decided from, plus ``loading`` (the loading on the
+    certified support, for a caller that continues from it; not for recording).
+    """
+    cost = arrays.cost(x)
+    current = potentials(topo, cost) if potential is None else potential
+    here = load(topo, od, mu, cost, current)
+    variable = (arrays.b > 0.0) & (arrays.fft > 0.0)
+    eps = float(np.linalg.norm((x - here)[variable]))
+    margin = float(isolation_margin(topo, current, tolerance))
+    path_length = arrays.n_nodes - 1
+    verdict = dict(epsilon=eps, isolation_margin=margin if np.isfinite(margin) else None,
+                   radius=None, slope=None, cost_margin=None, bound=None, certified=False,
+                   reason="", loading=here)
+    if not np.isfinite(margin):
+        verdict["reason"] = "no eligible non-structural pair"
+        return verdict
+    if margin <= 0.0:
+        verdict["reason"] = "a non-structural pair is tied at this cost"
+        return verdict
+    if eps == 0.0:
+        verdict.update(radius=0.0, slope=0.0, cost_margin=0.0, bound=0.0, certified=True)
+        return verdict
+    xv, fft, cap = x[variable], arrays.fft[variable], arrays.cap[variable]
+    b, power = arrays.b[variable], arrays.power[variable]
+    from .costs import bpr_cost, bpr_cost_prime
+    base = bpr_cost(xv, fft, cap, b, power)
+    rho = max(eps, 1e-12 * max(1.0, float(np.max(xv))))
+    for _ in range(points):
+        slope = float(np.max(bpr_cost_prime(xv + rho, fft, cap, b, power)))
+        up = bpr_cost(xv + rho, fft, cap, b, power) - base
+        down = np.where(xv >= rho, base - bpr_cost(np.maximum(xv - rho, 0.0), fft, cap, b, power),
+                        np.inf)
+        cost_margin = float(np.min(np.minimum(up, down)))
+        if slope * eps < cost_margin:
+            bound = 2.0 * path_length * slope * eps
+            verdict.update(radius=float(rho), slope=slope, cost_margin=cost_margin, bound=bound,
+                           certified=bool(bound < margin),
+                           reason="" if bound < margin else "bound above the isolation margin")
+            return verdict
+        rho *= growth
+    verdict["reason"] = "no box radius closes the slope condition"
+    return verdict

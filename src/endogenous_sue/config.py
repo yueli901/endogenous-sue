@@ -249,6 +249,119 @@ HELD_OUT_NETWORKS = ("Munich", "Berlin-Center", "chicago-regional", "Philadelphi
 
 HELD_OUT_CELLS = tuple((name, mu) for name in HELD_OUT_NETWORKS for mu in DISPERSIONS)
 
+# ---------------------------------------------------------------------------------------------------
+# The revision-0 design: cells keyed by sharpness, not by raw dispersion
+# ---------------------------------------------------------------------------------------------------
+#
+# The choice at a node compares mu times a cost difference, so a raw mu grid common to all networks
+# compares nothing: the corpus grid put Eastern-Massachusetts (mean free-flow trip 0.38) at sharpness
+# 0.19 to 3.8 and the Berlin networks (50 to 84) at 25 to 840, which is why the first is tied at every
+# cell and the second strict at every cell. The exhibits below declare their cells over
+#
+#     tau = mu * cbar,   cbar = demand-weighted mean free-flow OD shortest-path cost,
+#
+# resolve tau to mu per network from the data at run time (``endogenous_sue.sharpness``), and record
+# tau, mu and cbar on every row. `manuscript/revision0/PLAN.md` section 2.1.
+
+#: The sharpness grid every tier network runs in full. The default case for one-axis sensitivity runs
+#: is tau = 10. The two sharpest values were added on 2026-11-13 (PLAN section 2.1, amendment of that
+#: date). The sharp end is where the consistency rate and the floor of the fixed support separate
+#: furthest and where the tied deterministic limit (proof14, Corollary H2) speaks, and the six values
+#: below it stop short of both.
+TAU_GRID = (1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0)
+TAU_DEFAULT = 10.0
+
+#: Finer grid for the free-flow screen, which needs no solve and locates the smallest sharpness at which
+#: the full-graph model is well posed.
+SCREEN_TAU_GRID = (0.5, 1.0, 2.0, 3.0, 5.0, 7.0, 10.0, 15.0, 20.0, 30.0, 50.0, 100.0, 200.0)
+
+#: Exhibits whose cells are declared over tau. Their records carry ``tau``, ``mu`` and ``cbar``, their
+#: checkpoints and flow files are labelled by tau, and the validator keys their coverage on tau.
+TAU_EXHIBITS = ("screen", "consistency", "regimes", "certificate_tau", "sensitivity", "scale",
+                "scale_trace")
+
+#: The free-flow screen on every valid corpus and held-out network. Munich is left out because its
+#: network and trips files do not describe one instance.
+SCREEN_NETWORKS = REPORTED_CORPUS + tuple(name for name in HELD_OUT_NETWORKS if name != "Munich")
+SCREEN_CELLS = tuple((name, tau) for name in SCREEN_NETWORKS for tau in SCREEN_TAU_GRID)
+
+#: The consistency comparison on the certificate tier: fixed-support, the practical and the exact
+#: endogenous routes, path-based logit and the full graph on the same cell (PLAN section 2.3).
+CONSISTENCY_NETWORKS = CERTIFICATE_TIER
+CONSISTENCY_CELLS = tuple((name, tau) for name in CONSISTENCY_NETWORKS for tau in TAU_GRID)
+
+#: The exact route on the design grid: the certificate sweep's machinery over the tau cells, into its
+#: own sink, so the deposited raw-grid certificate rows keep their vintage untouched.
+CERTIFICATE_TAU_CELLS = CONSISTENCY_CELLS
+
+#: Cells of the tau grid routed straight to the face ladder, for the reason DIRECT_FACE_CELLS gives:
+#: Chicago-Sketch's faces are wide in pairs and narrow in classes. The raw-grid cell at mu=1 sits at
+#: sharpness 12.7, between these two.
+DIRECT_FACE_TAU_CELLS = (("Chicago-Sketch", 10.0), ("Chicago-Sketch", 20.0))
+
+#: The regime table on the same grid.
+REGIMES_NETWORKS = CERTIFICATE_TIER
+REGIMES_CELLS = tuple((name, tau) for name in REGIMES_NETWORKS for tau in TAU_GRID)
+
+#: Path-based logit SUE, the field's other practice model: 32 shortest simple paths per demanded pair
+#: at free-flow cost under the destination rule, fixed, Fisk's program solved to the relative gap. Run
+#: on the tier networks with at most this many demanded pairs; Chicago-Sketch (93,513) is excluded by
+#: that criterion, which is the cost of generating the set, and the paper says so.
+PATHBASED_K = 32
+PATHBASED_MAX_PAIRS = 1500
+PATHBASED_RELATIVE_GAP = 1e-6
+PATHBASED_MAX_ITERATIONS = 20000
+#: Constant step the path-flow averaging switches to once 1/k falls below it, the rule the full-graph
+#: averaging uses, for the same reason: the harmonic step alone is sublinear.
+PATHBASED_STEP = 0.125
+#: How often the sharpness is halved to find a start when the direct solve stops short of the gap
+#: (added 2026-11-13). The equilibrium sought and its tolerance are the same: the solve at the lower
+#: sharpness only supplies the start, and the program is strictly convex.
+PATHBASED_CONTINUATION_HALVINGS = 3
+
+#: One-axis sensitivity: the path-set size, at the default sharpness, on two networks.
+SENSITIVITY_K = (16, 64)
+SENSITIVITY_CELLS = (("SiouxFalls", TAU_DEFAULT), ("Anaheim", TAU_DEFAULT))
+
+#: The scale exhibit (added 2026-11-14, PLAN section 2.6): the practical route and the fixed support on
+#: one large network at the sharp end of the grid, each measured against the deterministic equilibrium of
+#: the same instance. One cell, declared before it ran on the cluster. A pilot on another machine settled
+#: there, and nothing is known about lower sharpness on this network, so no other cell is declared.
+SCALE_CELLS = (("Berlin-Center", 200.0),)
+
+#: The data convention of the scale exhibit. Berlin-Center has 160 through links whose free-flow cost
+#: is zero, 80 two-way pairs with dummy capacity and constant cost. No cost to a destination strictly
+#: decreases along such a link, so it lies in no efficient subnetwork, and the 3.06 per cent of the
+#: demand whose shortest route needs one cannot be loaded by any model of this family, the fixed support
+#: included. The exhibit gives every such link this cost. Any value from 1e-9 to 1e-3 loads all of the
+#: demand, and the smallest positive link cost on the network is 0.33. No network of the corpus or of
+#: the tier has such a link, so no other exhibit applies the convention.
+ZERO_COST_THROUGH_LINK_COST = 1e-6
+
+#: The trace of the scale cell (added 2026-11-15, PLAN section 2.6, R8): the iteration counts at which
+#: the practical route's support-identification loop is stopped by its own limit and the support it
+#: holds is frozen, polished and read against the deterministic equilibrium. The loop rebuilds its
+#: support every ``support_rebuild_interval`` iterations from the first, so the first count reads the
+#: free-flow support and each later one a support rebuilt since the count before it. The last count
+#: stops short of the 52,011 iterations at which the scale exhibit settled: that state is the scale
+#: exhibit's row and is not run again.
+TRACE_ITERATIONS = (10, 20, 30, 50, 70, 100, 150, 200, 300, 500, 700, 1000, 2000, 5000, 10000, 20000)
+
+#: The cells the trace runs on: the scale cell first, then Chicago-Sketch at tau 200 (added 2026-11-18,
+#: PLAN section 2.6, R8b), the same loop on the largest tier network, whose route result at that
+#: sharpness is the consistency exhibit's row. Chicago-Sketch has no zero-cost through link, so the
+#: scale exhibit's data convention leaves it unchanged and the trace reads the instance that exhibit
+#: solved. No other cell is traced.
+SCALE_TRACE_CELLS = SCALE_CELLS + (("Chicago-Sketch", 200.0),)
+
+#: Deterministic user equilibrium by Frank-Wolfe, used only by the regime table: the relative gap
+#: (total cost minus shortest-path cost over total cost) at which it stops, the iteration limit, and the
+#: bisection steps of the exact line search. A gap of 1e-6 is two orders tighter than appraisal
+#: practice asks for and loose enough that plain Frank-Wolfe reaches it on the tier networks.
+UE_RELATIVE_GAP = 1e-6
+UE_MAX_ITERATIONS = 20000
+UE_LINE_SEARCH_STEPS = 40
+
 #: Every exhibit, by the name of its result sink, and the cells it is required to produce. The validator
 #: reads this; so does ``reproduction/tools/cells.py``, so a job array and a table cannot disagree about
 #: what was
@@ -261,6 +374,15 @@ EXHIBIT_CELLS = {
     "full_graph": FULL_GRAPH_CELLS,
     "solution_set": SOLUTION_SET_CELLS,
     "held_out": HELD_OUT_CELLS,
+    "screen": SCREEN_CELLS,
+    "consistency": CONSISTENCY_CELLS,
+    "regimes": REGIMES_CELLS,
+    "certificate_tau": CERTIFICATE_TAU_CELLS,
+    "sensitivity": SENSITIVITY_CELLS,
+    "scale": SCALE_CELLS,
+    "scale_trace": SCALE_TRACE_CELLS,
+    # The inventory re-reads every deposited certified flow, so its cells are the raw-grid certificate's.
+    "inventory": CERTIFICATE_CELLS,
 }
 
 # ---------------------------------------------------------------------------------------------------
@@ -284,6 +406,14 @@ MIN_CAPACITY = 1e-9
 #: above the float64 noise of such a sum and several orders below the smallest exclusion margin measured
 #: across the corpus.
 TIE_TOLERANCE = 1e-10
+
+#: Revision of the exclusion margin, the smallest routing excess (``excess_margin`` in the records).
+#: A row that records it carries this stamp, and the tables read the margin only from rows that carry
+#: the current one. Introduced on 2026-11-16, when the margin was corrected to the set the rate theorem
+#: is stated with: every ordinary link that is not strictly efficient, tied links included. Rows
+#: written before it carry no stamp and hold the minimum over links with a negative gap only, which is
+#: never smaller, and is larger wherever a tied link costs less than the excess of every excluded one.
+MARGIN_REVISION = "ties_counted_2026_11_16"
 
 # ---------------------------------------------------------------------------------------------------
 # Parallelism
@@ -399,6 +529,41 @@ COST_MINIMAL_TOLERANCE = 1e-9
 #: so it is iterated rather than solved, and this bounds that iteration.
 VALUE_ITERATIONS = 400
 
+#: Revision of the full-graph comparator. Records of the comparator sinks (``full_graph``, ``screen``,
+#: ``consistency``) carry it and the validator refuses rows produced under an earlier one. Bumped on
+#: 2026-11-11 when the screen and the full-graph loading were made destination-specific: where the data
+#: forbid transit through a foreign centroid, the comparator now forbids it too, which is the rule the
+#: supports have applied since the transit fix of 2026-09-03. The earlier global screen counted walks
+#: through centroids that no support admits, and on that account rejected the comparator on every
+#: Berlin network.
+#: Bumped again on 2026-11-13 when the exact loading and the tilted constant were moved onto weights
+#: with the shortest-path weight divided out. The loading is the same to rounding wherever the earlier
+#: one was defined. The earlier one returned a well-posed cell as undefined once mu times a trip cost
+#: passed about seven hundred, which is where the two sharpest grid values sit, and a row recording
+#: that as ``overflow`` must not be read beside a row that solved the same cell.
+COMPARATOR_REVISION = "scaled_walk_sums_2026_11_13"
+
+#: Zones up to which the transit-permitted screen is computed exactly, as the largest radius over the
+#: demanded destinations with that destination's outgoing links removed. Above it the global radius is
+#: recorded instead, which is an upper bound, and the record says so.
+SCREEN_EXACT_MAX_ZONES = 1000
+
+#: Full-graph equilibrium: the relative flow residual ``||x - L(t(x))|| / ||x||`` at which the returned
+#: flow counts as converged. The equilibrium is found by minimising the cost-space program (proof14,
+#: Lemma 2) with L-BFGS-B, exact walk sums by sparse LU; in double precision on an objective of order
+#: 1e7 that reaches a residual of about 1e-7 and no further, so the target is 1e-6, the same relative
+#: gap the path-based arm is solved to. The averaging solver with the constant step of Baillon and
+#: Cominetti (2008, Section 5) is kept as a fallback and for the screen's diagnostics; on Sioux Falls at
+#: tau = 10 it stalled at 7e-3 in 5,000 iterations.
+FULL_GRAPH_TOLERANCE = 1e-6
+FULL_GRAPH_OUTER = 5000
+FULL_GRAPH_STEP = 0.125
+
+#: Points of the lower dispersion ``nu0`` tried when the a priori bound of the consistency exhibit is
+#: evaluated, spaced between the free-flow threshold and the cell's own dispersion. The bound holds at
+#: every one of them; the record keeps the smallest value.
+BOUND_NU0_POINTS = 8
+
 # ---------------------------------------------------------------------------------------------------
 # Provenance
 # ---------------------------------------------------------------------------------------------------
@@ -432,6 +597,15 @@ class Settings:
     #: phase one is to freeze the support, which it does in finite time, and not to converge the flow,
     #: which the averaging does only at rate ``1 / k``. Requiring more than one rebuild guards against a
     #: support that pauses for one interval and then moves again.
+    #:
+    #: What the loop tests is stricter than that sentence: that no node potential moved by more than
+    #: the dead band at any of those rebuilds. An unchanged potential table implies an unchanged
+    #: support and not the reverse, and the difference is not cosmetic. Testing the support itself
+    #: stops 1.5 to 43 times earlier on the tier and returns a different flow on 47 of 56 cells, by more
+    #: than one per cent on 30, because a support that has paused for three rebuilds is still going to
+    #: move (measured 2026-11-13). The cost of the stricter test is that it is a test on nodes times
+    #: zones numbers: on Berlin-Center, 11 million, a handful still cross the band at every rebuild
+    #: after 30,000 iterations while the support no longer changes.
     support_stable_rebuilds: int = 3
 
     #: Relative convergence threshold on the phase-1 flow update. Reaching it also stops phase one, but

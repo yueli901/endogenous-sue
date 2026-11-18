@@ -29,7 +29,7 @@ cd "${ENDOGENOUS_SUE_ROOT:-$SLURM_SUBMIT_DIR}" || {
 
 echo "== inputs =="
 echo "  cwd $(pwd)"
-for required in reproduction/cluster/env.sh reproduce scripts src; do
+for required in reproduction/cluster/env.sh reproduction src; do
     [ -e "$required" ] || { echo "  MISSING $required" >&2; exit 1; }
     echo "  ok $required"
 done

@@ -97,16 +97,36 @@ def test_no_job_script_repeats_a_network_name():
 def test_every_exhibit_declares_its_cells():
     """An exhibit sweeping whatever is present produces a result set nobody chose."""
     for name in ("corpus_sweep", "certificate_sweep", "support_comparison", "convergence",
-                 "full_graph", "solution_set", "held_out"):
+                 "full_graph", "solution_set", "held_out", "screen", "consistency", "regimes",
+                 "inventory"):
         assert name in EXHIBIT_CELLS, f"{name} declares no cells"
         assert EXHIBIT_CELLS[name], f"{name} declares an empty cell set"
 
 
 def test_no_exhibit_declares_a_network_outside_the_reported_corpus():
-    """One exemption, by name. The held-out sweep exists precisely to run networks the corpus does not
-    report, and a blanket rule here would either forbid it or have to be relaxed for everything."""
+    """Four exemptions, by name. The held-out sweep exists precisely to run networks the corpus does not
+    report, and a blanket rule here would either forbid it or have to be relaxed for everything. The
+    free-flow screen solves nothing: it is a spectral radius of the data at free-flow cost, so running
+    it on the held-out networks neither develops against them nor reports an equilibrium on them. The
+    scale exhibit runs one held-out network on purpose, as the measurement of size, and only held-out
+    ones: a corpus network there would be a second, undeclared report of a network already reported.
+    Its trace reads the loop of a cell whose route result is reported elsewhere: the scale exhibit's
+    cells, and beyond them only cells of the consistency exhibit."""
+    from endogenous_sue.config import HELD_OUT_NETWORKS
     for name, cells in EXHIBIT_CELLS.items():
-        if name == "held_out":
+        if name in ("held_out", "screen"):
+            continue
+        if name == "scale":
+            for network, _ in cells:
+                assert network in HELD_OUT_NETWORKS, f"scale declares {network}, which is not held out"
+            continue
+        if name == "scale_trace":
+            scale = tuple(EXHIBIT_CELLS["scale"])
+            assert tuple(cells[:len(scale)]) == scale, "the trace does not start on the scale cells"
+            consistency = {(network, float(tau)) for network, tau in EXHIBIT_CELLS["consistency"]}
+            for network, tau in cells[len(scale):]:
+                assert (network, float(tau)) in consistency, \
+                    f"the trace declares {network} at tau {tau}, whose route result no exhibit reports"
             continue
         for network, _ in cells:
             assert network in REPORTED_CORPUS, f"{name} declares {network}, which is not reported"
@@ -164,6 +184,18 @@ def test_the_exclusion_criterion_admits_the_synthetic_network_it_is_not_about():
         report = inspect_network(name, network, demand)
         assert any("exclusion criterion" in message for message in report.warnings), \
             f"{name} is excluded by the corpus but not by the criterion"
+
+
+def test_every_exhibit_that_records_the_exclusion_margin_stamps_its_revision():
+    """A row written before the margin was corrected holds another quantity under the same name, and
+    only the stamp tells the two apart. An exhibit that records the margin without it would write
+    rows the tables refuse to read."""
+    records_margin = re.compile(r"(?<![A-Za-z_])(?:ue_)?excess_margin=")
+    exhibits = sorted((HPC.parent / "exhibits").glob("*.py"))
+    recording = [path for path in exhibits if records_margin.search(path.read_text())]
+    assert {path.stem for path in recording} >= {"inventory", "consistency", "regimes"}
+    for path in recording:
+        assert "margin_revision=MARGIN_REVISION" in path.read_text(), path.name
 
 
 def test_no_job_script_resolves_a_path_through_its_own_location():

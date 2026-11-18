@@ -36,7 +36,7 @@ BUDGET=${BUDGET:-}
 
 echo "== inputs =="
 echo "  cwd $(pwd)  cell $NETWORK mu=$MU  iterations $ITERATIONS  interval $INTERVAL"
-for required in reproduction/cluster/env.sh scripts src; do
+for required in reproduction/cluster/env.sh reproduction src; do
     [ -e "$required" ] || { echo "  MISSING $required" >&2; exit 1; }
     echo "  ok $required"
 done

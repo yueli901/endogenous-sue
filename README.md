@@ -1,6 +1,6 @@
 # ES-SUE: Stochastic User Equilibrium with Endogenous Efficient Subnetworks
 
-Reference implementation and reproduction repository for *Stochastic User Equilibrium with Endogenous Efficient Subnetworks: Existence, Computation, and Certification*.
+Reference implementation and reproduction repository for *Endogenous Efficient Subnetworks in Stochastic User Equilibrium: Consistency, Phase Structure and Certification*.
 
 Dial's efficient subnetwork contains links along which the cost-to-destination potential strictly decreases. In congested assignment, this subnetwork can change as link costs change. When ordinary links have equal endpoint potentials, their inclusion can also be set-valued, subject to the requirement that each support remains acyclic and feasible for the demand.
 
@@ -63,6 +63,22 @@ tests/                    Test suite
 docs/                     Data sources, result schema and limitations
 data/                     Supporting data and files
 ```
+
+## The study
+
+The paper compares two supports for recursive-logit assignment on Dial's efficient subnetwork: the support built once at free-flow cost, as in common practice, and the support rebuilt at the equilibrium cost, which is endogenous. Both are solved on eight benchmark networks at eight values of a dimensionless sharpness, tau = 1, 2, 5, 10, 20, 50, 100 and 200, which is sixty-four cells. On every cell the study also solves path-based logit on generated route sets, full-graph recursive logit wherever that model is well posed, and the deterministic user equilibrium, which is the limit both models are measured against.
+
+| exhibit | what it records | records |
+| ------- | --------------- | ------- |
+| `consistency` | every model on every cell, the distances between them, and their wall times | `results/reproduce/consistency/` |
+| `certificate_tau` | the exact route's certificate on every cell | `results/reproduce/certificate_tau/` |
+| `regimes` | the margins and ties of the user equilibrium on each network | `results/reproduce/regimes/` |
+| `screen` | where full-graph recursive logit is well posed, on every valid network | `results/reproduce/screen.jsonl` |
+| `sensitivity` | path-based logit against the size of its route set | `results/reproduce/sensitivity/` |
+| `scale` | both supports on Berlin-Center, a network of 28,376 links | `results/reproduce/scale/` |
+| `scale_trace` | the support the practical route holds on the way to its answer, on Berlin-Center and Chicago-Sketch | `results/reproduce/scale_trace/` |
+
+Every cell, grid and network of these exhibits is declared once, in `src/endogenous_sue/config.py`, and `reproduction/tools/cells.py` resolves a cluster job's cell from those declarations.
 
 See `reproduction/README.md` for the commands and computational requirements associated with each exhibit. See `docs/known_limitations.md` for the conditions under which the method and its results should be interpreted.
 
@@ -138,9 +154,9 @@ The generated tables and figures are stored under `results/tables/` and `results
 
 ## Scope and limitations
 
-ES-SUE is an equilibrium formulation and certification framework built around recursive-logit loading on acyclic, destination-specific supports. It is not a general-purpose fast solver for large networks.
+ES-SUE is an equilibrium formulation, a solver and a certification framework built around recursive-logit loading on acyclic, destination-specific supports. The practical route, support identification followed by one fixed-support solve, returns a flow on every cell of the study, in seconds on the smaller networks and in minutes on Chicago-Sketch. The exact route certifies an equilibrium through an explicit support mixture.
 
-On some larger benchmark networks, support identification or tie resolution does not finish within the declared computational budget, and the implementation does not obtain a certified equilibrium. Such outcomes describe the computational limits of the current implementation; they do not establish non-existence of an equilibrium.
+Where the exact route does not finish within its declared budget, the cell has no verdict. That describes the computational limits of the current implementation and does not establish non-existence of an equilibrium.
 
 The paper's non-existence result is established by a finite witness network. Conversely, failure to find or certify an equilibrium on another network is not a non-existence result.
 

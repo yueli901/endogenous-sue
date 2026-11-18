@@ -16,6 +16,10 @@ code and the configuration that produced it.
 | `reproduction/exhibits/convergence.jsonl` | `reproduction/exhibits/convergence.py` | the support-rule contrast and the two-phase timings |
 | `reproduction/exhibits/solution_set.jsonl` | `reproduction/exhibits/solution_set.py` | the tie-break diameter and the isolation radius |
 | `reproduction/exhibits/witness.jsonl` | `reproduction/exhibits/witness.py` | the exhaustive five-node enumeration |
+| `reproduction/exhibits/screen.jsonl` | `reproduction/exhibits/screen.py` | the free-flow screen under the destination rule, every valid network, twelve dispersions. Not yet produced (2026-11-11) |
+| `reproduction/exhibits/consistency.jsonl` | `reproduction/exhibits/consistency.py` | endogenous, free-flow and full-graph equilibria per tier cell, their distances, the full-graph and entropy gaps, the margins and the a priori bound. Not yet produced |
+| `reproduction/exhibits/regimes.jsonl` | `reproduction/exhibits/regimes.py` | the deterministic equilibrium's margins and free-flow exclusion share per tier network, with the certificate's and the screen's verdicts per dispersion. Not yet produced |
+| `reproduction/exhibits/inventory.jsonl` | `reproduction/exhibits/inventory.py` | the tie inventory of every deposited certified flow, recomputed under the package's eligibility rule. Supersedes the `n_tied_pairs`, `n_tied_links` and `n_excluded` fields of the certificate rows, which are vacuous on all-zone networks. Not yet produced |
 | `figures/` | `reproduction/tools/build_figures.py` | the paper's figures, as included |
 | `tables/` | `reproduction/tools/build_tables.py` | the generated LaTeX table bodies and numeric macros |
 | `held_out/` | `reproduction/exhibits/held_out.py` | the prospective run: one file per cell, four networks the method was **not** developed against, under the protocol in `docs/held_out_protocol.md`. Never mixed into `reproduction/exhibits/` |

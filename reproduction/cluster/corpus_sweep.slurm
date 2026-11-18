@@ -26,7 +26,7 @@ cd "${ENDOGENOUS_SUE_ROOT:-$SLURM_SUBMIT_DIR}" || {
 # scripts. Paths are relative to the checkout, which is what the cd above guarantees.
 echo "== inputs =="
 echo "  cwd $(pwd)"
-for required in reproduction/cluster/env.sh reproduce scripts src; do
+for required in reproduction/cluster/env.sh reproduction src; do
     [ -e "$required" ] || { echo "  MISSING $required" >&2; exit 1; }
     echo "  ok $required"
 done

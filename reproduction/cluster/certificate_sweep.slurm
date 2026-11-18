@@ -26,7 +26,7 @@ cd "${ENDOGENOUS_SUE_ROOT:-$SLURM_SUBMIT_DIR}" || {
 # scripts. Paths are relative to the checkout, which is what the cd above guarantees.
 echo "== inputs =="
 echo "  cwd $(pwd)"
-for required in reproduction/cluster/env.sh reproduce scripts src; do
+for required in reproduction/cluster/env.sh reproduction src; do
     [ -e "$required" ] || { echo "  MISSING $required" >&2; exit 1; }
     echo "  ok $required"
 done
@@ -47,7 +47,7 @@ if [ "$declared" -ne 39 ]; then
     echo "the certificate tier declares $declared cells but the array is sized 39; fix the --array line" >&2
     exit 1
 fi
-read -r NETWORK MU <<< "$(python reproduction/tools/cells.py certificate_sweep "$SLURM_ARRAY_TASK_ID")"
+read -r NETWORK MU < <(python reproduction/tools/cells.py certificate_sweep "$SLURM_ARRAY_TASK_ID")
 
 echo "host $(hostname)  cores $SLURM_CPUS_PER_TASK  cell $NETWORK mu=$MU  started $(date -u +%FT%TZ)"
 export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK

@@ -17,6 +17,13 @@ set -euo pipefail
 # the array index resolves against the declaration, so nothing here repeats a network name or a grid.
 #
 #   EXHIBIT=solution_set sbatch --array=0-38%13 -J es-solution reproduction/cluster/exhibit.slurm
+#   EXHIBIT=consistency sbatch --array=0-63%12 -J es-consistency --cpus-per-task=8 --mem=32G \
+#       reproduction/cluster/exhibit.slurm
+#   EXHIBIT=certificate_tau TIME_BUDGET=41400 sbatch --array=0-63%12 -J es-cert-tau \
+#       reproduction/cluster/exhibit.slurm
+#
+# TIME_BUDGET (seconds) makes the exhibit stop cleanly and checkpoint before the wall; EXTRA_ARGS passes
+# anything else through (the sensitivity run sets --pathbased-k).
 #
 # The array range is passed on the command line rather than written here, because one script serves
 # several exhibits of different sizes; the assertion below still refuses an index outside the declaration.
@@ -30,7 +37,7 @@ EXHIBIT=${EXHIBIT:?set EXHIBIT to the sweep this array runs}
 
 echo "== inputs =="
 echo "  cwd $(pwd)  exhibit $EXHIBIT"
-for required in reproduction/cluster/env.sh reproduce scripts src; do
+for required in reproduction/cluster/env.sh reproduction src; do
     [ -e "$required" ] || { echo "  MISSING $required" >&2; exit 1; }
     echo "  ok $required"
 done
@@ -42,8 +49,11 @@ python -c "import numba; print('  ok numba', numba.__version__)" \
     || echo "  WARNING: no numba, the compiled kernels degrade to Python and every time below is wrong"
 
 declared=$(python reproduction/tools/cells.py "$EXHIBIT" --count)
-read -r NETWORK MU <<< "$(python reproduction/tools/cells.py "$EXHIBIT" "$SLURM_ARRAY_TASK_ID")"
-echo "host $(hostname)  cores $SLURM_CPUS_PER_TASK  cell $NETWORK mu=$MU"
+read -r NETWORK MU < <(python reproduction/tools/cells.py "$EXHIBIT" "$SLURM_ARRAY_TASK_ID")
+# The grid value is a dispersion for the raw-grid exhibits and a sharpness for the tau-keyed ones; the
+# shard is named by whichever it is, so a file called _mu never holds a tau.
+GRID=$(python -c "from endogenous_sue.config import TAU_EXHIBITS; print('tau' if '$EXHIBIT' in TAU_EXHIBITS else 'mu')")
+echo "host $(hostname)  cores $SLURM_CPUS_PER_TASK  cell $NETWORK $GRID=$MU"
 echo "  ($((SLURM_ARRAY_TASK_ID + 1)) of $declared declared cells)"
 echo "started $(date -u +%FT%TZ)"
 
@@ -53,12 +63,15 @@ export OPENBLAS_NUM_THREADS=1
 export MKL_NUM_THREADS=1
 
 CELL_SECONDS=${CELL_SECONDS:-}
+TIME_BUDGET=${TIME_BUDGET:-}
 set +e
 python -u "reproduction/exhibits/${EXHIBIT}.py" \
     --networks "$NETWORK" --dispersions "$MU" \
-    --out "results/reproduce/${EXHIBIT}/${NETWORK}_mu${MU}.jsonl" \
+    --out "results/reproduce/${EXHIBIT}/${NETWORK}_${GRID}${MU}.jsonl" \
     --checkpoint-dir "$HPCWORK/checkpoints" \
-    ${CELL_SECONDS:+--cell-seconds "$CELL_SECONDS"}
+    ${CELL_SECONDS:+--cell-seconds "$CELL_SECONDS"} \
+    ${TIME_BUDGET:+--time-budget "$TIME_BUDGET"} \
+    ${EXTRA_ARGS:-}
 status=$?
 echo "finished $(date -u +%FT%TZ)  elapsed ${SECONDS}s  exit $status"
 

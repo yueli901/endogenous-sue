@@ -186,6 +186,31 @@ def test_a_destination_carrying_only_base_mass_is_still_in_the_mixture():
         "so this network cannot detect the defect the deficit rule exists to prevent")
 
 
+def _witness_with_a_refused_base_link():
+    """The witness face with a link its equilibrium cost excludes put into one destination's base.
+
+    The first attempt on this face must refuse the link and the reopen must take it back out. It is
+    also the one face of the suite whose search reaches the complete rung, from a pattern-search probe.
+    """
+    net, od = witness.network(), witness.demand()
+    inclusion = solve_inclusion(net, od, 1.0, SETTINGS)
+    contested, base = contested_pairs(inclusion.masks())
+    forced = {d: np.asarray(mask).copy() for d, mask in base.items()}
+    d0 = sorted(forced)[0]
+    cost = bpr_cost(np.maximum(inclusion.x, 0.0), *unpack(net)[2:6])
+    tail, head = unpack(net)[0], unpack(net)[1]
+    topo = Topology.build(*unpack(net)[:3], *unpack(net)[6:], net.get("first_thru"))
+    potential = potentials(topo, cost)
+    excluded = [int(L) for L in range(topo.n_links)
+                if not forced[d0][L] and tail[L] != d0
+                and float(potential[tail[L], d0] - potential[head[L], d0]) < -TIE_TOLERANCE]
+    assert excluded, ("no link on this network is excluded at the equilibrium cost, "
+                      "so there is nothing to force in and the clause is untested")
+    link = excluded[0]
+    forced[d0][link] = True
+    return net, od, inclusion, contested, forced, d0, link
+
+
 def test_reopening_clears_the_link_from_the_base_and_not_only_from_the_tie_set():
     """A pair reopened into the tie set while still in the base is inert.
 
@@ -193,9 +218,7 @@ def test_reopening_clears_the_link_from_the_base_and_not_only_from_the_tie_set()
     the link is already in the base, so the weight cannot move anything and the violation survives the
     reopen. This asserts the base mask the reopened solve receives actually lost the link.
     """
-    net, od = witness.network(), witness.demand()
-    inclusion = solve_inclusion(net, od, 1.0, SETTINGS)
-    contested, base = contested_pairs(inclusion.masks())
+    net, od, inclusion, contested, forced, d0, link = _witness_with_a_refused_base_link()
 
     seen: list = []
     original = solve_tied
@@ -207,21 +230,6 @@ def test_reopening_clears_the_link_from_the_base_and_not_only_from_the_tie_set()
     import endogenous_sue.tied.solver as solver
     solver.solve_tied = spy
     try:
-        forced = {d: np.asarray(mask).copy() for d, mask in base.items()}
-        # Put a link the equilibrium cost excludes into one destination's base, so the first attempt
-        # must refuse it and the reopen must take it back out.
-        d0 = sorted(forced)[0]
-        cost = bpr_cost(np.maximum(inclusion.x, 0.0), *unpack(net)[2:6])
-        tail, head = unpack(net)[0], unpack(net)[1]
-        topo = Topology.build(*unpack(net)[:3], *unpack(net)[6:], net.get("first_thru"))
-        potential = potentials(topo, cost)
-        excluded = [int(L) for L in range(topo.n_links)
-                    if not forced[d0][L] and tail[L] != d0
-                    and float(potential[tail[L], d0] - potential[head[L], d0]) < -TIE_TOLERANCE]
-        assert excluded, ("no link on this network is excluded at the equilibrium cost, "
-                          "so there is nothing to force in and the clause is untested")
-        link = excluded[0]
-        forced[d0][link] = True
         solve_face_admissible(net, od, 1.0, inclusion.x, contested, forced, SETTINGS,
                               tie_tolerance=TIE_TOLERANCE, rounds=2)
     finally:
@@ -231,6 +239,39 @@ def test_reopening_clears_the_link_from_the_base_and_not_only_from_the_tie_set()
     assert seen[0][d0][link], "the forced link was not in the base of the first attempt"
     assert not seen[-1][d0][link], (
         "the reopened attempt still carries the link in its base, so the tie it added is inert")
+
+
+def test_switching_the_complete_rung_off_reaches_the_ladders_of_the_probes():
+    """``use_complete=False`` keeps every ladder of the solve out of the last rung, probes included.
+
+    The rung is entered on this face only from inside a pattern-search probe, through the probe's own
+    ladder. A switch that reached the outer ladders alone would pass any test on the outer solve and
+    still leave the probes to enter it. The default runs first, to show there is something to switch off.
+    """
+    import endogenous_sue.tied.complete_k as complete_k
+
+    net, od, inclusion, contested, forced, _, _ = _witness_with_a_refused_base_link()
+    entries: list = []
+    original = complete_k.solve_complete_core
+
+    def counted(*args, **kwargs):
+        entries.append(1)
+        return original(*args, **kwargs)
+
+    complete_k.solve_complete_core = counted
+    try:
+        solve_face_admissible(net, od, 1.0, inclusion.x, contested, forced, SETTINGS,
+                              tie_tolerance=TIE_TOLERANCE, rounds=2)
+        by_default = len(entries)
+        entries.clear()
+        solve_face_admissible(net, od, 1.0, inclusion.x, contested, forced, SETTINGS,
+                              tie_tolerance=TIE_TOLERANCE, rounds=2, use_complete=False)
+        switched_off = len(entries)
+    finally:
+        complete_k.solve_complete_core = original
+
+    assert by_default >= 1, "the default never entered the complete rung here, so the switch is untested"
+    assert switched_off == 0, f"the complete rung was entered {switched_off} time(s) when switched off"
 
 
 def test_two_different_reopen_sets_do_not_share_a_checkpoint():

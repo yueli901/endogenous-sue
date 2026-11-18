@@ -28,10 +28,13 @@ from endogenous_sue.config import (
     EXHIBIT_CELLS,
     PINNED_COMMIT,
     RESULTS_ROOT,
+    TAU_EXHIBITS,
     Settings,
 )
+from endogenous_sue.network import NetworkArrays
 from endogenous_sue.preflight import inspect_network, report_lines
 from endogenous_sue.provenance import stamp
+from endogenous_sue.sharpness import cbar, mu_for
 
 RESULTS = RESULTS_ROOT / "reproduce"
 
@@ -39,7 +42,8 @@ RESULTS = RESULTS_ROOT / "reproduce"
 EXIT_INCOMPLETE = 2
 
 __all__ = ["Exhibit", "EXIT_INCOMPLETE", "sink_paths", "load_records", "file_fingerprint",
-           "jsonable", "peak_rss_mb", "allocated_cores"]
+           "jsonable", "peak_rss_mb", "allocated_cores",
+           "STOPPED_SHORT_STATUSES", "stopped_short", "at_reference", "trace_stages"]
 
 
 def allocated_cores() -> int:
@@ -118,8 +122,11 @@ class Exhibit:
     """One reproduction script: a named result sink plus the arguments every script accepts."""
 
     def __init__(self, name: str, description: str, networks: bool = True,
-                 dispersions: bool = True):
+                 dispersions: bool = True, loader=None):
         self.name = name
+        #: How this exhibit reads a network. Its sharpness scale and its pre-flight read the network
+        #: through it, so an exhibit with a data convention resolves tau on the instance it solves.
+        self.loader = corpus.load if loader is None else loader
         self.sink = RESULTS / f"{name}.jsonl"
         self.parser = argparse.ArgumentParser(prog=name, description=description)
         if networks:
@@ -128,8 +135,9 @@ class Exhibit:
                                      help="skip networks larger than this")
         if dispersions:
             self.parser.add_argument("--dispersions", default=None,
-                                     help="comma-separated dispersion parameters, selecting within "
-                                          "what this exhibit declares (default: all of them)")
+                                     help="comma-separated grid values (dispersion mu, or sharpness "
+                                          "tau for a tau-keyed exhibit), selecting within what this "
+                                          "exhibit declares (default: all of them)")
         self.parser.add_argument("--out", help="override the result file")
         self.parser.add_argument("--setting", action="append", default=[], metavar="NAME=VALUE",
                                  help="override one solver setting; repeatable")
@@ -157,6 +165,11 @@ class Exhibit:
         self.started = perf_counter()
         self.unfinished: list = []
         self._peak_at_last_record = peak_rss_mb()
+        #: The quantity the declared cells are keyed by. A tau-keyed exhibit resolves each declared
+        #: sharpness to a dispersion per network from the data, and stamps both on every record.
+        self.grid = "tau" if name in TAU_EXHIBITS else "mu"
+        self._scale: dict = {}
+        self._resolved: dict = {}
 
     def add_argument(self, *args, **kwargs):
         self.parser.add_argument(*args, **kwargs)
@@ -245,9 +258,53 @@ class Exhibit:
             return [float(value) for value in self.args.dispersions.split(",")]
         return sorted({mu for _, mu in self.cells})
 
+    @property
+    def cache_root(self) -> Path:
+        """Where per-network sidecars (the deterministic anchor, path sets) are kept.
+
+        Beside the sink, at the level of the sinks rather than inside one exhibit's shard directory, so
+        that every exhibit and every array task of a run shares one copy: the regime table and all
+        forty-eight consistency tasks then read the deterministic equilibrium solved once. A scratch run
+        whose sink is elsewhere caches elsewhere, which keeps a run on a laptop out of the deposit.
+        """
+        parent = self.sink.parent
+        return parent.parent if parent.name in (self.name, *TAU_EXHIBITS) else parent
+
+    def sharpness(self, network: str) -> float:
+        """The network's scale ``cbar``, computed once from the data."""
+        if network not in self._scale:
+            net, od = self.loader(network)
+            arrays = NetworkArrays.from_dict(net)
+            self._scale[network] = cbar(arrays.topology(), arrays.fft, od)
+        return self._scale[network]
+
     def dispersions_for(self, network: str) -> list[float]:
-        """The pending dispersions of one network, in ascending order."""
-        return sorted(mu for name, mu in self.pending if name == network)
+        """The pending dispersions of one network, in ascending order.
+
+        For a tau-keyed exhibit these are the dispersions the declared sharpness values resolve to on
+        this network, and the resolution is remembered so that records, checkpoints and flow files can
+        be labelled by the declared value.
+        """
+        values = sorted(value for name, value in self.pending if name == network)
+        if self.grid == "mu":
+            return values
+        scale = self.sharpness(network)
+        resolved = []
+        for tau in values:
+            mu = mu_for(tau, scale)
+            self._resolved[(network, mu)] = float(tau)
+            resolved.append(mu)
+        return resolved
+
+    def grid_value(self, network: str, mu: float) -> float:
+        """The declared value of a cell: the dispersion itself, or the sharpness it was resolved from."""
+        if self.grid == "mu":
+            return float(mu)
+        return self._resolved.get((network, float(mu)), float("nan"))
+
+    def cell_label(self, network: str, mu: float) -> str:
+        """``<network>_mu<value>`` or ``<network>_tau<value>``, the stem of a cell's files."""
+        return f"{network}_{self.grid}{self.grid_value(network, mu):g}"
 
     @property
     def completed(self) -> set:
@@ -265,8 +322,8 @@ class Exhibit:
             if not line.strip():
                 continue
             record = json.loads(line)
-            if "network" in record and "mu" in record:
-                done.add((record["network"], float(record["mu"])))
+            if "network" in record and record.get(self.grid) is not None:
+                done.add((record["network"], float(record[self.grid])))
         return done
 
     @property
@@ -309,8 +366,10 @@ class Exhibit:
 
     def progress_for(self, network: str, mu: float):
         """A printer for the solver's heartbeat, so a long cell is visibly alive rather than silent."""
+        label = self.cell_label(network, mu)
+
         def report(message: str) -> None:
-            print(f"    [{network} mu={mu:g}] {message}", flush=True)
+            print(f"    [{label} mu={mu:g}] {message}", flush=True)
         return report
 
     def to_be_continued(self, network: str, mu: float, reason: str = "the time budget",
@@ -345,7 +404,7 @@ class Exhibit:
         directory = Path(self.args.checkpoint_dir)
         directory.mkdir(parents=True, exist_ok=True)
         suffix = f"_{part}" if part else ""
-        return directory / f"{self.name}_{network}_mu{mu:g}{suffix}.npz"
+        return directory / f"{self.name}_{self.cell_label(network, mu)}{suffix}.npz"
 
     def clear_checkpoint(self, network: str, mu: float) -> None:
         """Remove a finished cell's state, every part of it, so a later run does not resume into it.
@@ -399,7 +458,7 @@ class Exhibit:
         reports = {}
         for name in sorted({cell[0] for cell in pending}):
             try:
-                network, demand = corpus.load(name)
+                network, demand = self.loader(name)
             except (ValueError, KeyError, OSError) as exc:
                 # The docstring above promises this method does not raise, and it has to be true: the
                 # pre-flight runs before the loop that would record anything, so an exception here loses
@@ -433,6 +492,12 @@ class Exhibit:
                           peak_rss_added_mb=(None if previous is None
                                              else round(max(peak - previous, 0.0), 1)))
             self._peak_at_last_record = peak
+        if self.grid == "tau" and record.get("network") is not None and record.get("mu") is not None:
+            # The declared sharpness and the scale that resolved it travel with every row, so a row can
+            # be read without the data and the coverage check can key on what was declared.
+            key = (record["network"], float(record["mu"]))
+            if key in self._resolved:
+                record = dict(record, tau=self._resolved[key], cbar=self._scale[record["network"]])
         record = stamp(jsonable(record), self.settings, run_spec=self.run_spec)
         with open(self.sink, "a") as handle:
             handle.write(json.dumps(record) + "\n")
@@ -532,6 +597,42 @@ def load_records(name: str, root: Path = RESULTS) -> list[dict]:
     """Read one exhibit's records back, across its shards."""
     return [json.loads(line) for path in sink_paths(name, root)
             for line in open(path) if line.strip()]
+
+
+#: Statuses of a comparison arm that ran and did not reach its tolerance.
+STOPPED_SHORT_STATUSES = ("limit", "overflow")
+
+
+def stopped_short(record: dict, arm: str) -> bool:
+    """Whether a comparison arm of a record (``full``, ``pathbased``) stopped before its tolerance."""
+    return record.get(f"{arm}_status") in STOPPED_SHORT_STATUSES
+
+
+def at_reference(record: dict, arm: str, reference: str = "full") -> bool:
+    """Whether the reference solve returned this arm's own flow.
+
+    The reference is started at the practical route's flow. Where that flow already meets the
+    reference's stopping test, the solve returns it, and the recorded distance is zero by
+    construction. It measures nothing: it is a statement about a tolerance and not about a distance,
+    and the tables, the figure and the bound count each have to treat it as that.
+    """
+    return record.get(f"{arm}_vs_{reference}_cost_rel") == 0
+
+
+def trace_stages(record: dict) -> list[dict]:
+    """The stages of one trace row, in the order they were read, one dictionary each.
+
+    The row keeps one list per quantity (``stage_iterations``, ``stage_gap_to_ue`` and the rest). A
+    table and a figure both want one entry per stage, and both want the time at which a stage's flow
+    would be in hand, which is the loop's time to that stage plus that stage's own fixed-support solve.
+    It is computed here once, as ``seconds``, so the two cannot disagree about it.
+    """
+    fields = [key[len("stage_"):] for key in record if key.startswith("stage_")]
+    stages = [{field: record[f"stage_{field}"][index] for field in fields}
+              for index in range(len(record.get("stage_iterations", [])))]
+    for stage in stages:
+        stage["seconds"] = stage["loop_seconds"] + stage["polish_seconds"]
+    return stages
 
 
 def file_fingerprint(path) -> dict:

@@ -11,10 +11,11 @@ from pathlib import Path
 
 import numpy as np
 
-from .config import CORPUS, DATA_ROOT
+from .config import CORPUS, DATA_ROOT, ZERO_COST_THROUGH_LINK_COST
 from .tntp import read_network
 
-__all__ = ["available", "paths", "load", "select"]
+__all__ = ["available", "paths", "load", "load_with_through_cost", "select",
+           "zero_cost_through_links"]
 
 
 def available() -> list[tuple[str, Path, Path]]:
@@ -45,6 +46,33 @@ def load(name: str, fft_floor: float = 0.0) -> tuple[dict, np.ndarray]:
     """Read one network by name. Returns the network dictionary and the demand matrix."""
     network_path, trips_path = paths(name)
     return read_network(network_path, trips_path, fft_floor=fft_floor)
+
+
+def zero_cost_through_links(net: dict) -> np.ndarray:
+    """Links joining two nodes that are not zones whose free-flow cost is exactly zero.
+
+    Node numbers in the network dictionary start at one and the zones come first, so a through node is
+    one numbered above the zone count.
+    """
+    n_zones = int(net["n_zones"])
+    return ((np.asarray(net["tail"]) > n_zones) & (np.asarray(net["head"]) > n_zones)
+            & (np.asarray(net["fft"], dtype=float) == 0.0))
+
+
+def load_with_through_cost(name: str, cost: float = ZERO_COST_THROUGH_LINK_COST
+                           ) -> tuple[dict, np.ndarray]:
+    """Read one network with every zero-cost through link given ``cost``: the scale exhibit's convention.
+
+    `config.ZERO_COST_THROUGH_LINK_COST` says why the convention exists. On a network without such
+    links this returns the network unchanged.
+    """
+    net, od = load(name)
+    zero = zero_cost_through_links(net)
+    if zero.any():
+        fft = np.array(net["fft"], dtype=float)
+        fft[zero] = cost
+        net = dict(net, fft=fft)
+    return net, od
 
 
 def select(names: str | None = None, max_links: int | None = None) -> list[str]:
