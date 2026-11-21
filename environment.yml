@@ -14,6 +14,7 @@ dependencies:
   - python=3.9
   - numpy>=1.21
   - scipy>=1.7
+  - networkx>=2.6
   # Optional: every compiled kernel has a pure-Python counterpart with identical semantics.
   - numba>=0.56
   - matplotlib>=3.5
