@@ -288,6 +288,46 @@ def test_the_budget_figure_draws_the_budget_rule_and_only_rows_timed_after_compi
             assert "1 cell(s) whose latest row timed the free-flow solve" in out.getvalue()
 
 
+def test_the_count_figure_counts_the_cells_the_budget_rule_puts_closer():
+    """At each marked budget the count figure gives the number of cells whose flow in hand under the
+    budget rule is closer to the user equilibrium than the free-flow support's, which is the count the
+    text reports. A stage in hand exactly at the budget counts, and a cell whose every stage is farther
+    is never counted."""
+    import contextlib
+    import importlib.util
+    import io
+    import sys
+    import unittest
+    if importlib.util.find_spec("matplotlib") is None:
+        raise unittest.SkipTest("matplotlib is not installed")
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "reproduction" / "tools"))
+    from reproduction.tools import build_figures
+
+    base = dict(network=CERTIFICATE_TIER[0], kernels_warmed=True, fixed_seconds=1.0,
+                fixed_vs_ue_cost_rel=0.1, loop_stopped_by_its_own_test=True, stage_iterations=[10, 20],
+                stage_gap_to_ue=[0.05, 0.02])
+    fast = dict(base, tau=20.0, stage_loop_seconds=[0.2, 0.5], stage_polish_seconds=[0.3, 0.3],
+                stage_vs_ue_cost_rel=[0.2, 0.03])
+    slow = dict(base, tau=50.0, stage_loop_seconds=[1.5, 3.0], stage_polish_seconds=[0.5, 0.5],
+                stage_vs_ue_cost_rel=[0.05, 0.04])
+    never = dict(base, tau=100.0, stage_loop_seconds=[0.5, 1.0], stage_polish_seconds=[0.1, 0.1],
+                 stage_vs_ue_cost_rel=[0.3, 0.2])
+    with tempfile.TemporaryDirectory() as root:
+        Path(root, "budget_trace.jsonl").write_text(
+            "".join(json.dumps(r) + "\n" for r in (fast, slow, never)))
+        saved = build_figures.RESULTS, build_figures.FIGURES
+        build_figures.RESULTS = build_figures.FIGURES = Path(root)
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                drawn = build_figures.fig8_budget_count()
+            written = Path(root, "fig8_budget_count.pdf").is_file()
+        finally:
+            build_figures.RESULTS, build_figures.FIGURES = saved
+    assert drawn and written
+    assert "3 cell(s), closer at 1 times on 1, 2 times on 2, 5 times on 2" in out.getvalue()
+
+
 def test_the_exact_timing_run_is_the_sweep_on_its_declared_cells_and_keeps_no_flows():
     """The exact route timed after the kernels are compiled: the same code as the
     tau-keyed sweep, on short cells of the seven smaller networks, leaving the flows the other exhibits

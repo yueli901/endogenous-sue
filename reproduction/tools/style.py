@@ -16,14 +16,17 @@ DISPLAY_NAME = {
 #: What each model is called wherever a table or a figure names it, so that the two cannot drift apart
 #: and neither drifts from the text. The benchmark is named by where its support comes from, as the
 #: endogenous support is: "fixed support" would also describe every support the theory holds fixed.
-ARM_NAME = {
+#: A figure's legend marks the paper's model, a table does not.
+TABLE_NAME = {
     "fixed": "free-flow support",
-    "practical": "endogenous support (ours), practical route",
-    "exact": "endogenous support (ours), exact route",
+    "practical": "endogenous support, practical route",
+    "exact": "endogenous support, exact route",
     "pathbased": "path-based logit",
     "cg": "path-based logit, column generation",
     "full": "full-graph model",
 }
+ARM_NAME = dict(TABLE_NAME, practical="endogenous support (ours), practical route",
+                exact="endogenous support (ours), exact route")
 
 #: The authors' standing figure palette, in its fixed order. A figure takes colours from the front: the
 #: models use the first four and the diameter figure's four networks the same four. Those four are

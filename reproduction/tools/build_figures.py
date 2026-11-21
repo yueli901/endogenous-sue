@@ -53,57 +53,128 @@ def load(filename: str) -> list[dict]:
     return load_records(filename, RESULTS)
 
 
-def fig1_witness():
-    """The five-node witness network.
+#: The sensitivity at which the model figure shows the witness's strict equilibrium, one of the three
+#: at which a single support reproduces itself.
+SUPPORT_MU = 5.0
 
-    One panel. The caption carries the key -- which links are the two-way ring and what the three
-    numbers are -- because a legend set in the figure cannot be read at the width the paper includes it
-    at.
+
+def _box(ax, at, text, colour="0.25"):
+    ax.text(*at, text, ha="center", va="center", fontsize=7, zorder=3,
+            bbox=dict(boxstyle="round,pad=0.28", fc="white", ec=colour, lw=0.8))
+
+
+def _flow_arrow(ax, start, end, colour="0.25", curve=0.0, style="-|>", dashed=False):
+    ax.annotate("", end, start, zorder=2, arrowprops=dict(
+        arrowstyle=style, color=colour, lw=0.9, shrinkA=13, shrinkB=13, linestyle="--" if dashed else "-",
+        connectionstyle=f"arc3,rad={curve}"))
+
+
+def _padlock(ax, x, y, size, colour):
+    """A padlock, the mark of a support built once and held fixed."""
+    ax.add_patch(plt.Rectangle((x - size / 2, y - size / 2), size, 0.75 * size, fc=colour, ec="none",
+                               zorder=4))
+    ax.add_patch(matplotlib.patches.Arc((x, y + 0.25 * size), 0.6 * size, 0.8 * size, theta1=0,
+                                        theta2=180, color=colour, lw=1.1, zorder=4))
+
+
+def fig1_supports():
+    """The model on the five-node witness: the support built at free-flow cost, the support of the
+    strict equilibrium at its own cost, and where the support sits in each model's fixed point.
+
+    At free-flow cost the three middle nodes are equally far from the destination, so the ring between
+    them is tied and the strict rule excludes it. At the equilibrium cost the exits are congested in
+    the order of their capacities, the shortest-path costs separate and the ring links that lead
+    towards the less congested exits become strictly efficient. The flow and its cost are the record of
+    the certified enumeration.
     """
-    fig, ax = plt.subplots(figsize=(3.9, 1.8))
-    position = {"O": (0.0, 0.0), "A": (1.60, 1.00), "B": (2.35, 0.0),
-                "C": (1.60, -1.00), "D": (3.95, 0.0)}
-    exit_capacity = {n: witness.CAPACITY[list(witness.ARC_LABELS).index(f"{n}->D")]
-                     for n in "ABC"}
-    radius = 0.17
+    from endogenous_sue.costs import bpr_cost
+    from endogenous_sue.shortestpath import potentials
+    fixed_points = [record for record in load("witness_certified")
+                    if record.get("verdict") == "reproduces itself" and record.get("mu") == SUPPORT_MU]
+    if not fixed_points:
+        print(f"fig1_supports: no strict equilibrium of the witness at mu {SUPPORT_MU:g}; nothing drawn")
+        return False
+    record = fixed_points[-1]
+    topology = witness.topology()
+    labels = list(witness.ARC_LABELS)
+    names = {name: index - 1 for index, name in witness.NODE_NAMES.items()}
+    cost = bpr_cost(np.asarray(record["flow"]), witness.FFT, witness.CAPACITY, witness.B, witness.POWER)
+    supports = [(set(labels[:6]), potentials(topology, witness.FFT.astype(float))[:, witness.DESTINATION]),
+                (set(record["links"]), potentials(topology, cost)[:, witness.DESTINATION])]
 
-    def arc(u, v, **kw):
-        """Draw u to v, shortened so the arrowhead meets the node circle rather than its centre."""
-        (x0, y0), (x1, y1) = position[u], position[v]
-        dx, dy = x1 - x0, y1 - y0
-        length = np.hypot(dx, dy)
-        ux, uy = dx / length, dy / length
-        ax.annotate("", (x1 - ux * radius, y1 - uy * radius),
-                    (x0 + ux * radius, y0 + uy * radius), arrowprops=kw)
+    fig = plt.figure(figsize=(TEXT_WIDTH, 1.8))
+    panels = []
+    grid = fig.add_gridspec(1, 3, width_ratios=(1, 1, 0.95), wspace=0.08, top=0.86, bottom=0.0,
+                            left=0.0, right=1.0)
+    position = {"O": (0.0, 0.0), "A": (1.25, 0.95), "B": (1.75, 0.0), "C": (1.25, -0.95), "D": (3.0, 0.0)}
+    radius = 0.22
+    ring = [("A", "B", 0.25), ("B", "C", 0.25), ("A", "C", 0.42)]
+    titles = ("(a) free-flow support", "(b) endogenous support")
+    for column, ((support, potential), title) in enumerate(zip(supports, titles)):
+        ax = fig.add_subplot(grid[0, column])
 
-    for node in "ABC":
-        arc("O", node, arrowstyle="-|>", color="0.5", lw=0.9, shrinkA=0, shrinkB=0)
-        arc(node, "D", arrowstyle="-|>", color="0.5", lw=0.9, shrinkA=0, shrinkB=0)
-    # The A-C link bulges away from B, so it crosses only the O-B-D axis and never touches B.
-    for u, v, curve in [("A", "B", 0.20), ("B", "C", 0.20), ("A", "C", 0.32)]:
-        arc(u, v, arrowstyle="<->", color=PALETTE[1], lw=1.0, shrinkA=0, shrinkB=0,
-            connectionstyle=f"arc3,rad={curve}")
-    for node in "ABC":
-        along, offset = 0.30, (0.20 if position[node][1] > 0
-                               else (-0.20 if position[node][1] < 0 else -0.19))
-        x = position[node][0] + along * (position["D"][0] - position[node][0])
-        y = position[node][1] + along * (position["D"][1] - position[node][1])
-        ax.text(x, y + offset, f"{exit_capacity[node]:.0f}", fontsize=6.8, color="0.4",
-                ha="center", va="bottom" if offset > 0 else "top")
-    for node, (x, y) in position.items():
-        ax.add_patch(plt.Circle((x, y), radius, fc="white", ec="black", zorder=3, lw=1.0))
-        ax.text(x, y, node, ha="center", va="center", zorder=4, fontsize=8.5)
-    ax.text(position["O"][0], position["O"][1] - radius - 0.10, "origin", ha="center",
-            va="top", fontsize=6.5, color="0.4")
-    ax.text(position["D"][0], position["D"][1] - radius - 0.10, "destination", ha="center",
-            va="top", fontsize=6.5, color="0.4")
-    ax.set_xlim(-0.45, 4.45)
-    ax.set_ylim(-1.35, 1.35)
-    ax.set_aspect("equal")
+        def arc(u, v, curve=0.0, ax=ax, **style):
+            (x0, y0), (x1, y1) = position[u], position[v]
+            length = np.hypot(x1 - x0, y1 - y0)
+            ux, uy = (x1 - x0) / length, (y1 - y0) / length
+            ax.annotate("", (x1 - ux * radius, y1 - uy * radius), (x0 + ux * radius, y0 + uy * radius),
+                        arrowprops=dict(shrinkA=0, shrinkB=0, connectionstyle=f"arc3,rad={curve}", **style))
+
+        for node in "ABC":
+            arc("O", node, arrowstyle="-|>", color="0.45", lw=0.9)
+            arc(node, "D", arrowstyle="-|>", color="0.45", lw=0.9)
+        for u, v, curve in ring:
+            if f"{u}->{v}" in support:
+                arc(u, v, curve, arrowstyle="-|>", color=PALETTE[0], lw=1.5)
+            elif f"{v}->{u}" in support:
+                arc(v, u, -curve, arrowstyle="-|>", color=PALETTE[0], lw=1.5)
+            else:
+                arc(u, v, curve, arrowstyle="-", color="0.6", lw=0.8, linestyle=(0, (2, 1.5)))
+        for node, (x, y) in position.items():
+            ax.add_patch(plt.Circle((x, y), radius, fc="white", ec="black", zorder=3, lw=0.9))
+            ax.text(x, y, node, ha="center", va="center", zorder=4, fontsize=7.5)
+        for node in "ABC":
+            x, y = position[node]
+            if node == "B":
+                ax.text(x + 0.3, y - 0.07, f"{potential[names[node]]:.2f}", ha="left", va="top",
+                        fontsize=6.5, color="0.3")
+                continue
+            offset = 0.3 if y >= 0 else -0.3
+            ax.text(x, y + offset, f"{potential[names[node]]:.2f}", ha="center",
+                    va="bottom" if offset > 0 else "top", fontsize=6.5, color="0.3")
+        panels.append((ax, title))
+        ax.set_xlim(-0.35, 3.35)
+        ax.set_ylim(-1.45, 1.45)
+        ax.set_aspect("equal")
+        ax.axis("off")
+
+    ax = fig.add_subplot(grid[0, 2])
+    panels.append((ax, "(c) the fixed point"))
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
     ax.axis("off")
-    fig.savefig(FIGURES / "fig1_five_node.pdf")
+    for row, (name, colour, inside) in enumerate((("free-flow support", PALETTE[1], False),
+                                                    ("endogenous support", PALETTE[0], True))):
+        top = 0.97 - 0.5 * row
+        ax.text(0.0, top, name, fontsize=7, va="top", ha="left", color="0.2")
+        cost, support, flow = (0.15, top - 0.27), (0.5, top - 0.14), (0.85, top - 0.27)
+        _box(ax, cost, "cost")
+        _box(ax, support, "support")
+        _box(ax, flow, "flow")
+        _flow_arrow(ax, flow, cost, colour=colour, curve=-0.3)
+        if inside:
+            _flow_arrow(ax, cost, support, colour=colour)
+        else:
+            _flow_arrow(ax, cost, flow, colour=colour)
+            _padlock(ax, support[0] + 0.2, support[1] + 0.02, 0.05, colour)
+        _flow_arrow(ax, support, flow, colour=colour)
+    for ax, title in panels:
+        fig.text(ax.get_position(original=True).x0, 0.99, title, va="top",
+                 fontsize=plt.rcParams["axes.titlesize"])
+    fig.savefig(FIGURES / "fig1_supports.pdf")
     plt.close(fig)
-    print("fig1 written")
+    print(f"fig1_supports: mu {SUPPORT_MU:g}, ring links admitted "
+          + ", ".join(sorted(set(record["links"]) - supports[0][0])))
     return True
 
 
@@ -122,13 +193,13 @@ def fig2_naive_vs_damped():
         return False
     panels = list(OSCILLATION_PANELS)
     max_iteration = 40
-    fig, axes = plt.subplots(1, len(panels), figsize=(6.4, 2.1))
+    fig, axes = plt.subplots(1, len(panels), figsize=(TEXT_WIDTH, 2.3))
     plotted = 0
     for ax, (network, mu) in zip(axes, panels):
         highest = 0.0
         record = next((r for r in rows if r["network"] == network and r["mu"] == mu), None)
         contrast = record.get("contrast", {}) if record is not None else {}
-        for scheme, colour, label in (("instantaneous", PALETTE[1], "fixed-set iteration"),
+        for scheme, colour, label in (("instantaneous", PALETTE[1], "naive strict-support iteration"),
                                       ("damped", PALETTE[0], "averaged-cost (ours)")):
             series = contrast.get(scheme, {}).get("support_changes")
             if not series or any(v is None for v in series):
@@ -145,8 +216,10 @@ def fig2_naive_vs_damped():
         ax.set_xlabel("iteration")
         ax.set_title(rf"{display(network)},  $\mu={mu:g}$", fontsize=8)
         ax.axhline(0.0, color="0.85", lw=0.6, zorder=0)
-    axes[0].set_ylabel("links changing status")
-    axes[-1].legend(frameon=False, fontsize=6.8, loc="upper right")
+    axes[0].set_ylabel("pairs changing status")
+    fig.tight_layout()
+    fig.legend(*axes[0].get_legend_handles_labels(), loc="upper center", ncol=2, frameon=False,
+               bbox_to_anchor=(0.5, 0.02))
     if plotted == 0:
         plt.close(fig)
         print("fig2 skipped: no plottable convergence series")
@@ -158,7 +231,8 @@ def fig2_naive_vs_damped():
 
 
 def fig3_set_diameter():
-    """Diameter of the equilibrium set against the dispersion.
+    """Separation of two equilibria of one cell against the dispersion, a lower bound on the diameter of
+    the equilibrium set.
 
     The networks plotted are the ones the accompanying text discusses, and each is labelled through the
     shared display-name map.
@@ -168,7 +242,7 @@ def fig3_set_diameter():
         print("fig3 skipped: no records")
         return False
     networks = list(DIAMETER_NETWORKS)
-    fig, ax = plt.subplots(figsize=(4.5, 3.4))
+    fig, ax = plt.subplots(figsize=(0.6 * TEXT_WIDTH, 0.45 * TEXT_WIDTH))
     plotted = 0
     for index, network in enumerate(networks):
         series = sorted([r for r in rows if r["network"] == network
@@ -184,7 +258,7 @@ def fig3_set_diameter():
         return False
     ax.set_yscale("log")
     ax.set_xlabel(r"sensitivity $\mu$")
-    ax.set_ylabel("diameter of the equilibrium set")
+    ax.set_ylabel("relative separation\nof two equilibria")
     ax.set_ylim(top=1e-1)
     ax.legend(frameon=False, fontsize=7, loc="center left", bbox_to_anchor=(1.0, 0.5))
     fig.savefig(FIGURES / "fig3_set_diameter.pdf")
@@ -203,6 +277,11 @@ def fig3_set_diameter():
 #: 2.81 to 1, asks for a second encoding, which the diamond and the tables of Section S6 give.
 ARM_MARKS = (("fixed", PALETTE[1], "s"), ("practical", PALETTE[0], "o"), ("pathbased", PALETTE[2], "^"),
              ("exact", PALETTE[3], "x"), ("cg", PALETTE[7], "D"))
+
+#: The layer of each model in the distance figures: the endogenous support above the other models, its
+#: exact route above its practical route. The markers are hollow, so a point under another stays visible.
+ARM_LAYER = {"practical": 3, "exact": 4}
+HOLLOW = dict(markersize=4, markerfacecolor="none", markeredgewidth=0.8)
 
 
 def _with_column_generation(records: dict) -> dict:
@@ -248,13 +327,20 @@ def _panel_title(network: str) -> str:
     return name[:cut + 1].rstrip() + "\n" + name[cut + 1:]
 
 
-def _distance_grid(count: int):
-    """The panel grid of the two distance figures: four columns at the text width with both axes shared,
-    so that every panel reads on the same scales and the fonts print at their set sizes."""
+#: The canvas of the two distance figures against the text width, and the panels' height against the
+#: grid at the text width. Printed at the text width, the marks and fonts are smaller by the first factor.
+DISTANCE_CANVAS = 1.2
+DISTANCE_ASPECT = 1.15
+
+
+def _distance_grid(count: int, canvas: float = DISTANCE_CANVAS):
+    """The panel grid of the two distance figures: four columns with both axes shared, so that every
+    panel reads on the same scales."""
     columns = min(4, count)
     lines = (count + columns - 1) // columns
-    return plt.subplots(lines, columns, figsize=(TEXT_WIDTH, 1.3 * lines + 0.5), squeeze=False,
-                        sharex=True, sharey=True)
+    width = canvas * TEXT_WIDTH
+    height = canvas * DISTANCE_ASPECT * (1.3 * lines + 0.5)
+    return plt.subplots(lines, columns, figsize=(width, height), squeeze=False, sharex=True, sharey=True)
 
 
 def _finish_distance_grid(fig, axes, count: int, ylabel: str, xlim=(0.75, 270), labelled=TAU_LABELLED,
@@ -275,8 +361,22 @@ def _finish_distance_grid(fig, axes, count: int, ylabel: str, xlim=(0.75, 270), 
         axes.flat[index].axis("off")
         if index - columns >= 0:
             axes.flat[index - columns].xaxis.set_tick_params(labelbottom=True)
-    fig.supxlabel(xlabel, fontsize=plt.rcParams["axes.labelsize"])
+    label = fig.supxlabel(xlabel, fontsize=plt.rcParams["axes.labelsize"])
     fig.supylabel(ylabel, fontsize=plt.rcParams["axes.labelsize"])
+    return label
+
+
+def _legend_below(fig, axes, count: int, label, handles, names):
+    """The common abscissa label close under the panels and the legend close under the label."""
+    fig.canvas.draw()
+    renderer, height = fig.canvas.get_renderer(), fig.bbox.height
+    low = min(axis.get_tightbbox(renderer).y0 for axis in axes.flat[:count]) / height
+    label.set_y(low - 0.02)
+    label.set_va("top")
+    fig.canvas.draw()
+    under = label.get_window_extent(renderer).y0 / height
+    fig.legend(handles, names, loc="upper center", ncol=min(2, len(names)), frameon=False,
+               bbox_to_anchor=(0.5, under))
 
 
 def fig4_dichotomy():
@@ -313,6 +413,7 @@ def fig4_dichotomy():
     legend = {}
     for axis, (network, rows) in zip(axes.flat, panels):
         for arm, label, colour, marker in arms:
+            layer = ARM_LAYER.get(arm, 2)
             cells = [(tau, record.get(f"{arm}_vs_full_cost_rel"), record) for tau, record in rows]
             if all(value is None for _, value, _ in cells):
                 continue
@@ -322,26 +423,25 @@ def fig4_dichotomy():
                      if value and stopped_short(record, arm)]
             below = [tau for tau, _, record in cells if at_reference(record, arm)]
             if solid:
-                axis.plot(*zip(*solid), marker=marker, markersize=3, color=colour, label=label,
-                          linestyle="-" if arm != "exact" else "none")
+                axis.plot(*zip(*solid), marker=marker, color=colour, label=label, zorder=layer,
+                          linestyle="-" if arm != "exact" else "none", **HOLLOW)
             if short:
-                axis.plot(*zip(*short), marker=marker, markersize=3.5, color=colour,
-                          markerfacecolor="white", linestyle="none",
-                          label="stopped before its tolerance")
+                axis.plot(*zip(*short), marker=marker, color=colour, linestyle="none", zorder=layer,
+                          label="stopped before its tolerance", **HOLLOW)
             if below:
-                axis.plot(below, [0.04] * len(below), marker="v", markersize=3.5, color=colour,
-                          markerfacecolor="white", linestyle="none", clip_on=False,
+                axis.plot(below, [0.04] * len(below), marker="v", color=colour, linestyle="none",
+                          clip_on=False, zorder=layer, **HOLLOW,
                           transform=axis.get_xaxis_transform(),
                           label="below the tolerance of the full-graph solve")
         axis.set_title(_panel_title(network))
         for handle, label in zip(*axis.get_legend_handles_labels()):
             legend.setdefault(label, handle)
-    _finish_distance_grid(fig, axes, len(panels), "relative cost distance to the full-graph equilibrium")
+    xlabel = _finish_distance_grid(fig, axes, len(panels),
+                                   "relative cost distance to the full-graph equilibrium")
     names = [label for _, label, _, _ in arms if label in legend]
     names += [label for label in legend if label not in names]
     fig.tight_layout()
-    fig.legend([legend[label] for label in names], names, loc="upper center",
-               ncol=min(2, len(names)), frameon=False, bbox_to_anchor=(0.5, 0.01))
+    _legend_below(fig, axes, len(panels), xlabel, [legend[label] for label in names], names)
     fig.savefig(FIGURES / "fig4_dichotomy.pdf")
     plt.close(fig)
     print(f"fig4_dichotomy: {len(panels)} panel(s)")
@@ -377,27 +477,26 @@ def fig5_anchor():
     legend = {}
     for axis, (network, rows) in zip(axes.flat, panels):
         for arm, label, colour, marker in arms:
+            layer = ARM_LAYER.get(arm, 2)
             cells = [(tau, record.get(f"{arm}_vs_ue_cost_rel"), record) for tau, record in rows]
             solid = [(tau, value) for tau, value, record in cells
                      if value and not stopped_short(record, arm)]
             short = [(tau, value) for tau, value, record in cells
                      if value and stopped_short(record, arm)]
             if solid:
-                axis.plot(*zip(*solid), marker=marker, markersize=3, color=colour, label=label,
-                          linestyle="-" if arm != "exact" else "none")
+                axis.plot(*zip(*solid), marker=marker, color=colour, label=label, zorder=layer,
+                          linestyle="-" if arm != "exact" else "none", **HOLLOW)
             if short:
-                axis.plot(*zip(*short), marker=marker, markersize=3.5, color=colour,
-                          markerfacecolor="white", linestyle="none",
-                          label="stopped before its tolerance")
+                axis.plot(*zip(*short), marker=marker, color=colour, linestyle="none", zorder=layer,
+                          label="stopped before its tolerance", **HOLLOW)
         axis.set_title(_panel_title(network))
         for handle, label in zip(*axis.get_legend_handles_labels()):
             legend.setdefault(label, handle)
-    _finish_distance_grid(fig, axes, len(panels), "relative cost distance to the user equilibrium")
+    xlabel = _finish_distance_grid(fig, axes, len(panels), "relative cost distance to the user equilibrium")
     names = [label for _, label, _, _ in arms if label in legend]
     names += [label for label in legend if label not in names]
     fig.tight_layout()
-    fig.legend([legend[label] for label in names], names, loc="upper center",
-               ncol=min(2, len(names)), frameon=False, bbox_to_anchor=(0.5, 0.01))
+    _legend_below(fig, axes, len(panels), xlabel, [legend[label] for label in names], names)
     fig.savefig(FIGURES / "fig5_anchor.pdf")
     plt.close(fig)
     print(f"fig5_anchor: {len(panels)} panel(s)")
@@ -628,12 +727,37 @@ def fig6_trace():
 
 #: The sharpness grid as an ordinal ramp in the endogenous support's hue, light to dark, built in OKLCH at
 #: the hue of ``PALETTE[0]`` with lightness from 0.70 to 0.30. The light end is 2.6:1 on white.
-TAU_RAMP = ("#33AFCA", "#139DB7", "#0E8AA2", "#06788D", "#076678", "#035564", "#024451", "#02343E")
+TAU_RAMP = ("#86D0E0", "#73B8C7", "#60A1AF", "#4D8996", "#3A717D", "#275964", "#14424C", "#012A33")
 
-#: The budget axis of the budget figure, in multiples of the free-flow solve time.
+#: The budget axis of the budget figures, in multiples of the free-flow solve time.
 BUDGET_XLIM = (0.08, 800)
 BUDGET_LABELLED = (0.1, 1, 10, 100)
 BUDGET_TICKED = (2, 5, 20, 50, 200)
+
+#: The budgets at which the count figure gives its value, the multiples the text reports, and its axis,
+#: which ends where every cell has long been counted.
+BUDGET_MARKED = (1.0, 2.0, 5.0)
+COUNT_XLIM = (0.08, 100)
+
+
+def _budget_cells(name: str) -> list:
+    """The latest budget-trace row of every cell of the tier networks, as (network, tau, row), in the
+    order of the tier and the grid.
+
+    A budget is a multiple of the free-flow solve time, so a row whose free-flow solve was timed before
+    the kernels were compiled is left out, with a count.
+    """
+    from endogenous_sue.config import CERTIFICATE_TIER, TAU_GRID
+    latest = {}
+    for record in load("budget_trace"):
+        if record.get("network") is not None and record.get("tau") is not None:
+            latest[(record["network"], float(record["tau"]))] = record
+    rows = {key: record for key, record in latest.items() if record.get("kernels_warmed") is True}
+    if len(rows) < len(latest):
+        print(f"{name}: {len(latest) - len(rows)} cell(s) whose latest row timed the free-flow solve "
+              f"before the kernels were compiled, not drawn")
+    return [(network, float(tau), rows[(network, float(tau))]) for network in CERTIFICATE_TIER
+            for tau in TAU_GRID if (network, float(tau)) in rows]
 
 
 def _budget_steps(record: dict):
@@ -676,28 +800,21 @@ def fig7_budget():
     the budget is a multiple of that time.
     """
     from endogenous_sue.config import CERTIFICATE_TIER, TAU_GRID
-    latest = {}
-    for record in load("budget_trace"):
-        if record.get("network") is not None and record.get("tau") is not None:
-            latest[(record["network"], float(record["tau"]))] = record
-    rows = {key: record for key, record in latest.items() if record.get("kernels_warmed") is True}
-    if len(rows) < len(latest):
-        print(f"fig7_budget: {len(latest) - len(rows)} cell(s) whose latest row timed the free-flow solve "
-              f"before the kernels were compiled, not drawn")
+    cells = _budget_cells("fig7_budget")
     panels = []
     for network in CERTIFICATE_TIER:
-        mine = [(float(tau), rows[(network, float(tau))]) for tau in TAU_GRID
-                if (network, float(tau)) in rows]
+        mine = [(tau, record) for name, tau, record in cells if name == network]
         if mine:
             panels.append((network, mine))
     if not panels:
         print("fig7_budget: no budget-trace row timed after compilation; nothing drawn")
         return False
     colour = {float(tau): TAU_RAMP[index % len(TAU_RAMP)] for index, tau in enumerate(TAU_GRID)}
-    fig, axes = _distance_grid(len(panels))
+    fig, axes = _distance_grid(len(panels), canvas=1.0)
     legend = {}
     for axis, (network, mine) in zip(axes.flat, panels):
-        axis.axvline(2.0, color="0.6", linewidth=0.6, linestyle=":", zorder=1)
+        for multiple in (2.0, 5.0):
+            axis.axvline(multiple, color="0.6", linewidth=0.6, linestyle=":", zorder=1)
         axis.plot([1.0, BUDGET_XLIM[1]], [1.0, 1.0], color=PALETTE[1], linewidth=0.8, zorder=2)
         axis.plot([1.0], [1.0], marker="s", markersize=3, color=PALETTE[1], linestyle="none", zorder=4,
                   label="free-flow support")
@@ -728,8 +845,176 @@ def fig7_budget():
     return True
 
 
-FIGURE_FUNCTIONS = (fig1_witness, fig2_naive_vs_damped, fig3_set_diameter, fig4_dichotomy, fig5_anchor,
-                    fig6_trace, fig7_budget)
+def fig8_budget_count():
+    """How many cells the flow in hand puts closer to the user equilibrium than the free-flow support,
+    against a budget of wall time.
+
+    The flow in hand at each budget is the one of ``build_tables.budget_answer``, over the cells of the
+    budget figure, so at the multiples of ``BUDGET_MARKED`` the count is the one the text reports. The
+    count changes only where a stage's time is crossed, so it is read once between each two such times.
+    """
+    from reproduction.tools.build_tables import budget_answer
+    records = [record for _, _, record in _budget_cells("fig8_budget_count")]
+    if not records:
+        print("fig8_budget_count: no budget-trace row timed after compilation; nothing drawn")
+        return False
+
+    def closer(multiple):
+        count = 0
+        for record in records:
+            value, _ = budget_answer(record, multiple)
+            if value is not None and value < record["fixed_vs_ue_cost_rel"]:
+                count += 1
+        return count
+
+    low, high = COUNT_XLIM
+    times = {stage["seconds"] / float(record["fixed_seconds"]) for record in records
+             for stage in trace_stages(record)}
+    edges = sorted({low, high} | {time for time in times if low < time < high})
+    counts = [closer(np.sqrt(a * b)) for a, b in zip(edges[:-1], edges[1:])]
+    marked = [(multiple, closer(multiple)) for multiple in BUDGET_MARKED]
+    fig, axis = plt.subplots(figsize=(0.76 * TEXT_WIDTH, 2.5))
+    axis.step(edges, counts + counts[-1:], where="post", color=PALETTE[0], linewidth=1.2, zorder=2)
+    for multiple, count in marked:
+        axis.plot([multiple], [count], marker="o", color=PALETTE[0], linestyle="none", zorder=3, **HOLLOW)
+        axis.annotate(f"{count}", (multiple, count), xytext=(-3, 3), textcoords="offset points",
+                      ha="right", va="bottom", fontsize=plt.rcParams["legend.fontsize"])
+    axis.set_xscale("log")
+    axis.set_xlim(low, high)
+    axis.set_xticks(BUDGET_LABELLED)
+    axis.set_xticklabels([f"{value:g}" for value in BUDGET_LABELLED])
+    axis.set_xticks([value for value in BUDGET_TICKED if value < high], minor=True)
+    axis.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
+    axis.set_ylim(0, 1.1 * len(records))
+    if len(records) % 4 == 0:
+        axis.set_yticks(np.linspace(0, len(records), 5))
+    else:
+        axis.yaxis.set_major_locator(matplotlib.ticker.MaxNLocator(nbins=4, integer=True))
+    axis.set_xlabel("budget, in multiples of the free-flow solve time")
+    axis.set_ylabel("cells where the\nendogenous support\nis the closer")
+    fig.tight_layout()
+    fig.savefig(FIGURES / "fig8_budget_count.pdf")
+    plt.close(fig)
+    print(f"fig8_budget_count: {len(records)} cell(s), closer at "
+          + ", ".join(f"{multiple:g} times on {count}" for multiple, count in marked))
+    return True
+
+
+def _by_cell(name: str) -> dict:
+    """One record per (network, tau), the last written winning, as the tables take them."""
+    cells = {}
+    for record in load(name):
+        if record.get("network") is not None and record.get("tau") is not None:
+            cells[(record["network"], float(record["tau"]))] = record
+    return cells
+
+
+#: The exact route's verdict on a cell and its fill: strict and relaxed in the endogenous support's
+#: colour at full and light strength, a cell without a certificate within the budget hatched on white.
+REGIME_FILLS = (("strict", PALETTE[0]), ("relaxed", "#B3E0E8"), ("no certificate", "white"))
+
+
+def fig9_regimes():
+    """The exact route's verdict on every cell of the grid, with the cells where the practical route's
+    exactness test proved its flow near an exact strict equilibrium marked."""
+    from endogenous_sue.config import CERTIFICATE_TIER, TAU_GRID
+    verdicts, flows = _by_cell("certificate_tau"), _by_cell("consistency")
+    if not verdicts:
+        print("fig9_regimes: no exact-route verdict recorded; nothing drawn")
+        return False
+    fig, ax = plt.subplots(figsize=(0.78 * TEXT_WIDTH, 2.55))
+    fill = dict(REGIME_FILLS)
+    plt.rcParams["hatch.color"] = "0.55"
+    for row, network in enumerate(CERTIFICATE_TIER):
+        for column, tau in enumerate(TAU_GRID):
+            record = verdicts.get((network, float(tau)))
+            kind = (record.get("kind") if record is not None and record.get("certified")
+                    else "no certificate")
+            ax.add_patch(plt.Rectangle((column + 0.04, row + 0.04), 0.92, 0.92, fc=fill[kind],
+                                       ec="0.55" if kind == "no certificate" else "none", lw=0.6,
+                                       hatch="////" if kind == "no certificate" else None))
+            flow = flows.get((network, float(tau)))
+            if flow is not None and flow.get("practical_exact_certified"):
+                ax.plot(column + 0.5, row + 0.5, marker="o", markersize=3.6, color="white",
+                        markeredgecolor="0.1", markeredgewidth=0.7)
+    ax.set_xlim(0, len(TAU_GRID))
+    ax.set_ylim(len(CERTIFICATE_TIER), 0)
+    ax.set_xticks([column + 0.5 for column in range(len(TAU_GRID))])
+    ax.set_xticklabels([f"{tau:g}" for tau in TAU_GRID])
+    ax.set_yticks([row + 0.5 for row in range(len(CERTIFICATE_TIER))])
+    ax.set_yticklabels([display(network) for network in CERTIFICATE_TIER])
+    ax.tick_params(length=0)
+    for side in ("left", "bottom"):
+        ax.spines[side].set_visible(False)
+    ax.set_xlabel(r"sharpness $\tau$")
+    ax.set_aspect("equal")
+    handles = [matplotlib.patches.Patch(fc=colour, ec="0.55" if name == "no certificate" else "none",
+                                        lw=0.6, hatch="////" if name == "no certificate" else None)
+               for name, colour in REGIME_FILLS]
+    handles.append(matplotlib.lines.Line2D([], [], marker="o", markersize=3.6, color="white",
+                                           markeredgecolor="0.1", markeredgewidth=0.7, linestyle="none"))
+    names = [f"{name} certificate" if name != "no certificate" else "no certificate within the budget"
+             for name, _ in REGIME_FILLS] + ["exactness test passed by the practical route"]
+    fig.tight_layout()
+    fig.legend(handles, names, loc="upper center", ncol=2, frameon=False, bbox_to_anchor=(0.5, 0.04))
+    fig.savefig(FIGURES / "fig9_regimes.pdf")
+    plt.close(fig)
+    counts = {}
+    for record in verdicts.values():
+        kind = record.get("kind") if record.get("certified") else "no certificate"
+        counts[kind] = counts.get(kind, 0) + 1
+    print("fig9_regimes: " + ", ".join(f"{kind} {count}" for kind, count in sorted(counts.items())))
+    return True
+
+
+def fig10_certificate():
+    """The certificate against the full-graph model on every case where it can be tested: the entropy
+    gap against the measured product gap, one point per model and cell, with the line of equality.
+
+    A case where the practical route's flow is the full-graph equilibrium to the solve's tolerance is
+    left out, because its measured product gap is zero by construction.
+    """
+    cells = _by_cell("consistency")
+    arms = [(arm, colour, marker) for arm, colour, marker in ARM_MARKS if arm in ("fixed", "practical")]
+    points = {arm: [] for arm, _, _ in arms}
+    for record in cells.values():
+        if record.get("full_status") != "converged":
+            continue
+        for arm in points:
+            e, product = record.get(f"{arm}_entropy_gap"), record.get(f"{arm}_vs_full_product_gap")
+            if e is None or product is None or at_reference(record, arm):
+                continue
+            points[arm].append((product, e))
+    if not any(points.values()):
+        print("fig10_certificate: no case with a solved full-graph equilibrium; nothing drawn")
+        return False
+    fig, ax = plt.subplots(figsize=(0.68 * TEXT_WIDTH, 0.62 * TEXT_WIDTH))
+    values = [value for mine in points.values() for point in mine for value in point]
+    low, high = 10 ** np.floor(np.log10(min(values))), 10 ** np.ceil(np.log10(max(values)))
+    ax.plot([low, high], [low, high], color="0.5", linestyle="--", linewidth=0.8, zorder=1)
+    for arm, colour, marker in arms:
+        if points[arm]:
+            ax.plot(*zip(*points[arm]), marker=marker, color=colour, linestyle="none", zorder=2,
+                    label=ARM_NAME[arm], **HOLLOW)
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+    ax.set_xlim(low, high)
+    ax.set_ylim(low, high)
+    ax.set_aspect("equal")
+    ax.set_xlabel(r"measured product gap $\sum_e|\Delta c_e|\,|\Delta x_e|$")
+    ax.set_ylabel(r"entropy gap $E$")
+    fig.tight_layout()
+    fig.legend(*ax.get_legend_handles_labels(), loc="upper center", frameon=False,
+               bbox_to_anchor=(0.5, 0.02))
+    fig.savefig(FIGURES / "fig10_certificate.pdf")
+    plt.close(fig)
+    held = sum(e >= product for mine in points.values() for product, e in mine)
+    print(f"fig10_certificate: {sum(map(len, points.values()))} case(s), bound holds on {held}")
+    return True
+
+
+FIGURE_FUNCTIONS = (fig1_supports, fig2_naive_vs_damped, fig3_set_diameter, fig4_dichotomy, fig5_anchor,
+                    fig6_trace, fig7_budget, fig8_budget_count, fig9_regimes, fig10_certificate)
 
 
 def main(argv=None):

@@ -38,7 +38,7 @@ print(certificate.certified, certificate.kind)   # True strict
 ## Reproduce the paper
 
 The records of every reported experiment are in `results/reproduce/`. The tables, the numerical macros and
-the seven figures are rebuilt from them:
+the ten figures are rebuilt from them:
 
 ```sh
 python reproduction/tools/validate_results.py --strict

@@ -18,7 +18,8 @@ sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "reproduction" / "tools"))
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
-from style import ARM_NAME, display, num, sci
+from style import TABLE_NAME as ARM_NAME
+from style import display, num, sci
 
 from endogenous_sue.config import (
     BUDGET_MULTIPLES,
@@ -289,9 +290,9 @@ def timing_arms():
     timings = latest_tau(load("exact_timing"))
     traces = latest_tau(load("budget_trace"))
     generated = latest_tau(load("pathbased_cg"))
-    print(row(["network", f"{ARM_NAME['fixed']} (s)", "ours, practical route (s)", "ours, exact route (s)",
+    print(row(["network", f"{ARM_NAME['fixed']} (s)", "practical route (s)", "exact route (s)",
                "path set (s)", f"{ARM_NAME['pathbased']} (s)", f"{ARM_NAME['cg']} (s)",
-               f"{ARM_NAME['full']} (s)", r"ours, practical route, worst over $\tau$ (s)"]))
+               f"{ARM_NAME['full']} (s)", r"practical route, worst over $\tau$ (s)"]))
     print(RULE)
     marked = {STOPPED_SHORT: {}}
 
@@ -952,8 +953,8 @@ TRACE_BELOW_MARGIN = 1e-6
 TRACE_NEAR = 0.2
 
 #: The two states of the endogenous support a trace table holds, in the words of the figure's legend.
-TRACE_STOPPED = "endogenous support (ours), loop stopped at this count"
-TRACE_RETURNED = "endogenous support (ours), loop run to its own stop test"
+TRACE_STOPPED = "endogenous support, loop stopped at this count"
+TRACE_RETURNED = "endogenous support, loop run to its own stop test"
 
 #: The macro prefix of a traced cell other than the scale cell. Such a cell has no scale row: its
 #: settled state is the trace's own last stage, where the loop stopped by its own test. The scale cell
@@ -1222,12 +1223,11 @@ def _span_text(values, wall: bool = True) -> str:
 
 
 def outcome_table():
-    """What each route returns on each network, and at what cost.
+    """What each route costs on each network.
 
-    One row per network: its cells, the cells on which the practical route returned a flow, those on
-    which the exactness test certified that flow as an exact strict equilibrium, the exact route's
-    strict and relaxed certificates, the cells without a certificate, and the wall times of the
-    free-flow support, the practical route and the exact route over the network's cells. Every time is
+    One row per network: the wall times of the free-flow support, the practical route and the exact
+    route over the network's cells, the exact route's over its certified cells. The counts of what each
+    route returns are macros, and the regime figure draws them cell by cell. Every time is
     taken after the kernels are compiled: the free-flow support's from the budget trace, the practical
     route's from the consistency task, where it is the second solve, and the exact route's by
     ``exact_time``, the time of the round that returned its verdict. The totals are macros.
@@ -1236,8 +1236,7 @@ def outcome_table():
     certificates = latest_tau(load("certificate_tau"))
     timings = latest_tau(load("exact_timing"))
     traces = latest_tau(load("budget_trace"))
-    print(row(["network", "cells", "practical flow", "exactness test", "strict", "relaxed",
-               "no certificate", f"{ARM_NAME['fixed']} (s)", "practical route (s)", "exact route (s)"]))
+    print(row(["network", f"{ARM_NAME['fixed']} (s)", "practical route (s)", "exact route (s)"]))
     print(RULE)
     totals = dict(cells=0, practical=0, exactness=0, strict=0, relaxed=0, uncertified=0, unresolved=0)
     for network in CERTIFICATE_TIER:
@@ -1257,9 +1256,7 @@ def outcome_table():
                            ("relaxed", len(relaxed)), ("uncertified", uncertified),
                            ("unresolved", len(unresolved))):
             totals[key] += value
-        print(row([display(network), str(len(TAU_GRID)), str(len(practical)), str(len(exactness)),
-                   str(len(strict)), str(len(relaxed)), str(uncertified),
-                   _span_text([free_flow_time(network, tau, traces) for tau in TAU_GRID]),
+        print(row([display(network), _span_text([free_flow_time(network, tau, traces) for tau in TAU_GRID]),
                    _span_text([record.get("practical_seconds") for record in practical]),
                    _span_text([exact_time(record, timings) for record in strict + relaxed])]))
     for key, value in totals.items():
