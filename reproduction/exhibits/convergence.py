@@ -1,26 +1,17 @@
 """How the support settles, and what it costs.
 
 Two exhibits from one pass. The first contrasts the support rules: rebuilding from the instantaneous cost
-leaves the support flipping on the tie boundary indefinitely, while rebuilding from the averaged cost
-freezes it in finite time. The second times the two phases on an otherwise idle machine.
+leaves the support flipping on the tie boundary, while rebuilding from the averaged cost freezes it in
+finite time. The second times the two phases on an otherwise idle machine.
 
-Timing is refused above a load threshold. A time measured under load is not the quantity the table claims,
-and a machine's load average lags, so the check is repeated after a pause and both samples must pass.
-Every record carries the core count, because a per-core second and a wall-clock second are different
-quantities and the table reports the second of these.
+Timing is taken only below a load threshold, checked twice with a pause between, and every record carries
+the core count.
 
-The a posteriori certificate is evaluated and timed on the same cells, because what the certificate costs
-to *check* is a separate quantity from what an equilibrium costs to *reach*, and only the second of them
-is the solve time reported beside it.
-
-What is checked here is strictness, and only that. The flow tested is this exhibit's own timed solve on a
-frozen support, and no mixture is supplied, so the verdict recorded is whether that flow is the loading
-on the strict support of its own cost. A tied face cannot pass such a test and is not expected to: a cell
-recorded as not strict here is not a failed relaxed equilibrium, and this exhibit says nothing either way
-about whether a relaxed one exists for it. The certificate sweep answers that, on its own flows, with the
-mixtures those flows came with -- mixtures which belong to different computed candidates and must never
-be attached to these. The fields are named for what they hold: ``strictly_certified``,
-``strict_certificate_kind`` and ``strict_certify_seconds``.
+The strict certificate is evaluated and timed on the same cells, because checking a flow and reaching it
+are separate costs. The flow tested is this exhibit's own timed solve on a frozen support and no mixture
+is supplied, so the verdict is whether that flow is the loading on the strict support of its own cost.
+Relaxed equilibria are the certificate sweep's. The fields are named for what they hold:
+``strictly_certified``, ``strict_certificate_kind`` and ``strict_certify_seconds``.
 """
 from __future__ import annotations
 
@@ -95,8 +86,7 @@ def main(argv=None):
             if exhibit.out_of_time():
                 exhibit.to_be_continued(name, mu)
                 continue
-            # Its own budget, so one cell that will not settle does not take the wall and
-            # leave the remaining dispersions untried and then reported as missing.
+            # Each cell has its own budget, so the remaining dispersions are always tried.
             cell_deadline = exhibit.cell_deadline()
             report = exhibit.progress_for(name, mu)
             contrast = {}
@@ -113,8 +103,8 @@ def main(argv=None):
                     support_measured=bool(measured),
                     settled_at=(phase1.iterations if phase1.converged else None))
 
-            # No checkpoint here, and the budget abandons the cell rather than resuming it: a time
-            # measured across a stop and a restart is not the quantity this table reports.
+            # No checkpoint here, and the budget abandons the cell rather than resuming it, because a
+            # time is measured in one piece.
             started = time.perf_counter()
             try:
                 phase1 = solve_phase1(net, od, mu, settings, deadline=cell_deadline,
@@ -127,9 +117,8 @@ def main(argv=None):
                 continue
             phase1_seconds = time.perf_counter() - started
             started = time.perf_counter()
-            # No checkpoint here, unlike every other exhibit: this one is timing the phases, and a phase
-            # resumed from a previous run's state would report the seconds of the remainder as the cost
-            # of the whole. The deadline still applies, and a cell that hits it has no timing to report.
+            # No checkpoint here, unlike every other exhibit, because this one times the phases. The
+            # deadline still applies.
             try:
                 polished = polish(net, od, mu, phase1.x, phase1.potential, settings,
                                   deadline=cell_deadline, progress=report)
@@ -140,13 +129,7 @@ def main(argv=None):
                 exhibit.to_be_continued(name, mu, f"timing abandoned: phase 2 {polished.method}")
                 continue
             phase2_seconds = time.perf_counter() - started
-            # No mixture is supplied, and none should be. This exhibit times the *check*, and the
-            # flow it checks is the one its own timed solve produced on a frozen support: a candidate
-            # of its own, not the certificate sweep's, whose mixtures belong to different computed
-            # flows and must not be attached to these. Without a mixture the certificate can only test
-            # strictness, so what is recorded here is strict certification of the timed fixed-support
-            # flow and nothing wider. A cell that fails it is not a failed relaxed equilibrium; it is a
-            # flow that is not the loading on a single support, which for a tied face is expected.
+            # No mixture is supplied: this exhibit times the strict check of its own timed flow.
             started = time.perf_counter()
             certificate = certify(net, od, mu, polished.x, settings=settings)
             strict_certify_seconds = time.perf_counter() - started

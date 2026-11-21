@@ -12,9 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The oldest supported interpreter and a current one. numba is installed on neither: every
-        # compiled kernel has a pure-Python counterpart with identical semantics, and this is what
-        # checks that claim rather than trusting it.
+        # Without numba, so the pure-Python kernels are what runs.
         python-version: ["3.9", "3.12"]
     steps:
       - uses: actions/checkout@v4
@@ -26,12 +24,10 @@ jobs:
       - name: Lint
         run: ruff check src reproduction tests
       - name: Test
-        # The networks are not fetched here. Tests that need them skip with a message saying so; the
-        # tests that use the built-in witness network still run.
+        # The networks are not fetched here, so the tests that need them skip.
         run: python tests/run_tests.py
 
   results:
-    # The stored results are part of the artifact, so the gate that reads them runs in CI too.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

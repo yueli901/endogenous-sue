@@ -81,8 +81,7 @@ class Topology:
 
     ``no_thru`` says flow may not transit a centroid other than its own destination. It is stated by the
     data, in the TNTP first-through-node header, and is read from there rather than inferred from
-    ``zero_dep_conn``: the two disagree on eight of the seventeen corpus networks, and on seven of those
-    ``no_thru`` holds where the inference says otherwise, which is the direction that strands demand.
+    ``zero_dep_conn``, with which it disagrees on several benchmark networks.
     """
 
     tail: np.ndarray

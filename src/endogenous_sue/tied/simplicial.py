@@ -7,7 +7,7 @@ P-matrix property and no diagonal dominance. The guaranteed method is therefore 
 face solve is an accelerator layered on it.
 
 The search dimension is the number of tied pairs rather than the number of links, which is tens rather
-than thousands on the corpus, and simplicial methods are run routinely at that dimension.
+than thousands on the benchmark networks, and simplicial methods are run routinely at that dimension.
 
 The box variational inequality is exactly the fixed-point problem
 
@@ -162,11 +162,10 @@ def _vertex_noise(key: bytes, n: int) -> np.ndarray:
 
 def walk_one_level(psi, n, grid, centre, max_pivots, counter, jitter=0.0, deadline=None):
     """One Merrill restart. ``max_pivots`` of ``None`` lets the walk run until the door-in-door-out
-    argument closes it, which it does in finite time with no polynomial bound on when.
+    argument closes it, which it does in finite time.
 
     ``deadline`` is checked every few hundred pivots rather than every one, because reading a clock is
-    comparable in cost to a pivot. Without it a budget can only be honoured between levels, and a level
-    that outlasts the whole budget makes the budget advisory on exactly the faces where it matters.
+    comparable in cost to a pivot.
     """
     """Follow the path at one mesh. Returns the point, the pivot count, a status and a certificate."""
     size = n + 1
@@ -255,22 +254,18 @@ def simplicial_fixed_point(psi, n, w0=None, levels=24, grid=4, tolerance=1e-10,
     solver passes its own complementarity residual so that a simplicial answer is accepted on exactly the
     same terms as one from the accelerator.
 
-    ``progress`` is an optional callable receiving one line per completed level. A single call can run for
-    hours, and without it a slow search cannot be told from a stalled one.
+    ``progress`` is an optional callable receiving one line per completed level.
 
     Termination is unconditional at every level. The restart loop stops on the tolerance, on the minimum
     mesh, or after the given number of halvings, and says which.
 
-    ``deadline`` stops it between restarts, which is the only boundary it has: a level is one walk and has
-    no interior state. It returns the best point reached with status ``time budget``, which is a stop and
-    not an answer -- the acceptance test is the residual and nothing here weakens it.
+    ``deadline`` stops it between restarts, the boundary a level has, since a level is one walk. It
+    returns the best point reached with status ``time budget``; the acceptance test is the residual.
 
     ``checkpoint`` makes that stop resumable. The state of a restart loop is the best point so far and the
-    mesh it was found at, and a resumed search continues from that point at that mesh rather than from the
-    centre of the cube at the coarsest one. Without it a face too long for one job never finishes however
-    many jobs it is given, because every job repeats the levels the last one completed. The dimension is
-    stored with the state and a checkpoint of a different width is ignored: the ladder's rungs search in
-    different numbers of unknowns and must not read each other's answers.
+    mesh it was found at, and a resumed search continues from that point at that mesh. The dimension is
+    stored with the state and a checkpoint of a different width is ignored, because the ladder's rungs
+    search in different numbers of unknowns.
     """
     if n == 0:
         return SimplicialResult(np.zeros(0), 0.0, 0, 0, 0, "trivial", 0.0)
@@ -324,11 +319,7 @@ def simplicial_fixed_point(psi, n, w0=None, levels=24, grid=4, tolerance=1e-10,
             if outcome != "singular":
                 break
             # Escalate the genericity perturbation. It is scaled to the map, and the accepted point is
-            # still tested against the unperturbed map below, so nothing is accepted on trust. This sat
-            # after a `break` and was unreachable: a singular level was retried six times with the same
-            # zero jitter, which is the same walk six times, and `perturbed_levels` could only ever be
-            # zero. No landed record has ever reported a perturbed level, which is consistent with the
-            # escalation never having run rather than with singularity never arising.
+            # still tested against the unperturbed map below.
             jitter = 1e-12 if jitter == 0.0 else jitter * 100.0
             perturbed += 1
         if status == "time budget in pivot":
@@ -350,11 +341,8 @@ def simplicial_fixed_point(psi, n, w0=None, levels=24, grid=4, tolerance=1e-10,
         used = levels
         status = "converged" if best_residual <= tolerance else "levels"
 
-    # Every status that wrote state keeps it. The guard named one of them and the search reports three:
-    # a budget crossed between levels is "time budget", one crossed inside a pivot walk is "time budget
-    # in pivot", and the memory ceiling is its own. The latter two each save their state and then had it
-    # deleted three lines later, so a rung that ran out of wall left nothing to resume from and an
-    # eleven-hour search could only ever be repeated.
+    # Every status that wrote state keeps it: a budget crossed between levels ("time budget"), one
+    # crossed inside a pivot walk ("time budget in pivot"), and the memory ceiling.
     if status not in ("time budget", "time budget in pivot", "memory ceiling"):
         _clear_search(checkpoint, n)
     return SimplicialResult(w=best_w, residual=best_residual, evaluations=counter[0],
@@ -391,11 +379,8 @@ def _clear_search(checkpoint, n) -> None:
     """Remove this search's finished state, so a later run does not resume into a completed one.
 
     Only this search's own state. A rung that refines its classes runs the search twice at different
-    widths through one checkpoint path: the first descent reads the file, rejects it on the width guard
-    because it belongs to the second, and then used to delete it. So the second descent -- the one the
-    refinement exists to perform, and the one that had eleven hours of progress stored -- began again from
-    the coarsest mesh every time, and a resumed run repeated its predecessor level for level. A file
-    whose width is not this search's is not this search's to remove.
+    widths through one checkpoint path, so a file of another width belongs to the other search and is
+    left in place.
     """
     if checkpoint is None:
         return

@@ -12,7 +12,7 @@ set-valued. This package solves the equilibrium that follows and certifies the a
 
 Modules
 -------
-``config``          every setting, tolerance and corpus constant
+``config``          every setting, tolerance and declaration
 ``tntp``            reading benchmark network files
 ``corpus``          locating and loading the benchmark networks
 ``network``         per-network arrays and adjacency

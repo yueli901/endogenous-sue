@@ -1,22 +1,21 @@
 """The trace of the scale cell: how early the loop holds a support as good as the one it returns.
 
 The scale exhibit reports the practical route on one large network once its support-identification loop
-has stopped by its own test, hours into the run. This exhibit reads the same loop on the way there. The
-loop is stopped by its own iteration limit at each count of `config.TRACE_ITERATIONS` and continued from
-the state it saved, so the stages are one pass through the loop the scale exhibit ran. At each stage the
-support the loop holds is frozen and the flow is polished on it, on a copy, and the polished flow is read
-against the deterministic equilibrium of the instance by the scale exhibit's own measure. The fixed
-free-flow support is solved first, in the same task, so that its time is taken on the same node.
+has stopped by its own test. This exhibit reads the same loop on the way there. The loop is stopped by
+its own iteration limit at each count of `config.TRACE_ITERATIONS` and continued from the state it saved,
+so the stages are one pass through the loop the scale exhibit ran. At each stage the support the loop
+holds is frozen and the flow is polished on it, on a copy, and the polished flow is read against the
+deterministic equilibrium of the instance by the scale exhibit's own measure. The fixed free-flow support
+is solved first, in the same task, so that its time is taken on the same node.
 
-It is a measurement of the shipped loop and not a stop rule. The practical route refuses to polish a
-support that has not settled, so no stage read here is that route's result: its result on this cell is
-the scale exhibit's row. A stage at which the loop stops by its own test is the route's result, is
-recorded as such, and ends the trace.
+It is a measurement of the loop, not a stopping rule: the practical route polishes a settled support,
+so its result on this cell is the scale exhibit's row. A stage at which the loop stops by its own test is
+the route's result, is recorded as such, and ends the trace.
 
 The state between stages lives in a temporary directory, memory-backed where the system has one, and not
 in the run's checkpoint directory. A stage's time then carries one write of the loop's state, small beside
-the stage, and a trace is never resumed across two jobs, where its time axis would be measured on two
-nodes. A task stopped by its budget writes nothing and starts again from the first stage.
+the stage, and a trace is never resumed across two jobs, so its time axis is measured on one node. A task
+stopped by its budget writes nothing and starts again from the first stage.
 """
 from __future__ import annotations
 
@@ -42,7 +41,7 @@ from endogenous_sue.equilibrium import SupportRule, polish, solve, solve_phase1
 from endogenous_sue.network import NetworkArrays
 from reproduction.exhibits.comparator import flow_distances
 from reproduction.exhibits.deterministic import cached_ue
-from reproduction.exhibits.records import RESULTS, Exhibit
+from reproduction.exhibits.records import RESULTS, Exhibit, warm_kernels
 from reproduction.exhibits.scale import gap_to_ue
 
 FLOWS = RESULTS / "flows"
@@ -111,8 +110,11 @@ def main(argv=None):
         tolerance = exhibit.settings.conservation_tolerance
         print(f"\n{name}  cbar={exhibit.sharpness(name):.4g} pairs={demanded_pairs} zero-cost through "
               f"links given cost {ZERO_COST_THROUGH_LINK_COST:g}: {changed}", flush=True)
+        pending = exhibit.dispersions_for(name)
+        warmed = bool(pending) and warm_kernels(net, od, pending[0], exhibit.settings,
+                                                deadline=exhibit.deadline)
 
-        for mu in exhibit.dispersions_for(name):
+        for mu in pending:
             if exhibit.out_of_time():
                 exhibit.to_be_continued(name, mu)
                 continue
@@ -124,7 +126,7 @@ def main(argv=None):
                           demanded_pairs=demanded_pairs, demand=demand,
                           zero_cost_through_links=changed,
                           zero_cost_through_link_cost=ZERO_COST_THROUGH_LINK_COST,
-                          trace_iterations=list(TRACE_ITERATIONS))
+                          trace_iterations=list(TRACE_ITERATIONS), kernels_warmed=warmed)
 
             report("deterministic anchor")
             ue = cached_ue(net, od, name, exhibit.cache_root, progress=report)

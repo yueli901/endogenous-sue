@@ -167,17 +167,12 @@ def _blend_fixed_point(step_map, start, averaging=40, polish=60, use_krylov=True
                        deadline=None):
     """Solve ``z = G(z)`` for a fixed weight vector. Returns the point and its sup-norm residual.
 
-    Averaging first, because it converges here from any start, then a guarded polish. The polish must be
-    guarded: plain iteration does not converge on the five-node witness, where the iterates leave a
-    residual of ``2e-6`` and reach ``7.7e3``, and every quantity read off the result is then noise. A step
-    is therefore taken only if it reduces the residual, and a matrix-free solve finishes the job because
-    averaging alone stalls far above any tie tolerance.
+    Averaging first, because it converges here from any start, then a polish that takes a step only if
+    it reduces the residual, and a matrix-free solve to finish.
 
-    The residual returned is whatever the best iterate achieved. A caller needing more must check it.
+    The residual returned is the best iterate's.
 
-    ``deadline`` is checked on every sweep. One of these solves is minutes on a wide face and a single
-    weight vector needs one, so a budget that cannot interrupt it is a budget that cannot interrupt
-    anything on the faces where it matters.
+    ``deadline`` is checked on every sweep, since one of these solves can take minutes on a wide face.
     """
     z = np.asarray(start, dtype=float).copy()
     for k in range(1, averaging + 1):
@@ -233,8 +228,7 @@ def solve_face_nested(topo, arrays, od, mu, demanded, base, tied, x0,
 
     The step size mixes a gap, which is a cost, into a weight, which is dimensionless. It cannot move a
     fixed point, so its only role is conditioning the pivot path, and it is set from the measured Jacobian
-    norm rather than from the largest gap, which is out by two orders of magnitude on the worst face of
-    the corpus.
+    norm.
     """
     fft, cap, b, power, _, _ = arrays
     tail, head = topo.tail, topo.head
@@ -397,11 +391,8 @@ def solve_face_nested(topo, arrays, od, mu, demanded, base, tied, x0,
         def residual(reduced):
             return float(np.max(np.abs(np.asarray(reduced, dtype=float) - psi(reduced)))) / alpha
 
-        # One file per refinement, not one per rung. Each refinement is a separate search at a
-        # different width, and they ran through a single path: the first overwrote the second's stored
-        # state with its own, then cleared it as its own on the way out, and the refinement -- the search
-        # that actually carries the answer, and the one holding eleven hours of progress -- began again
-        # at the coarsest mesh every time. A resumed run reproduced its predecessor level for level.
+        # One file per refinement, not one per rung: each refinement is a separate search at a
+        # different width.
         outcome = simplicial_fixed_point(psi, count, w0=seed_weights, levels=levels, grid=grid,
                                          tolerance=tie_tolerance, residual=residual,
                                          max_pivots=max_pivots, progress=progress,
@@ -450,7 +441,7 @@ def solve_face_nested(topo, arrays, od, mu, demanded, base, tied, x0,
     # The local dimension of the equilibrium manifold at the point returned. The face conditions pin the
     # weights only through the gaps, so the free directions are the interior weights less the rank of the
     # gaps' sensitivity to them. Measured by one extra blend per group and never on the search path, so it
-    # is off unless a caller asks for it: on a face with a hundred thousand tied pairs it is not payable.
+    # is off unless a caller asks for it.
     interior = int(np.sum((w > ACTIVE_TOLERANCE) & (w < 1.0 - ACTIVE_TOLERANCE)))
     gap_rank = None
     if measure_dimension and n_groups:
@@ -471,9 +462,8 @@ def solve_face_nested(topo, arrays, od, mu, demanded, base, tied, x0,
                 # pair carries a single unknown.
                 pair_weights[group.index_reverse] = 1.0 - w[slot]
 
-    # The atoms are the mixture. Handing back only the marginals would force the caller to rebuild a
-    # representation, and a cube point whose weights sum above one has none on the single-link simplex;
-    # the certificate would then fail for want of a family rather than for want of an equilibrium.
+    # The atoms are the mixture, handed back so that the caller need not rebuild a representation: a cube
+    # point whose weights sum above one has none on the single-link simplex.
     mixture = [(d, base[d], 1.0) for d in demanded if d not in by_destination]
     for d in destinations:
         for admit, mass in cells_for(d, w[slots_of[d]]):
@@ -518,12 +508,9 @@ def solve_face_ladder(topo, arrays, od, mu, demanded, base, tied, x0,
         the unconditional search over the whole flow space, whose label is the strict efficient support
 
     The last rung carries the guarantee and has no hypothesis: its label is acyclic at every cost, so no
-    atom family is indexed. It searches in as many dimensions as there are links and is not affordable
-    past toy scale, so a descent that reaches it usually ends without reaching its target. That is
-    reported as what it is: completeness in finite time, never completeness in affordable time.
+    atom family is indexed. It searches in as many dimensions as there are links.
 
-    A rung that stops on a pivot limit has declined to continue, which is not the same as having failed,
-    and the trail records which is which.
+    The trail records how each rung stopped, a pivot limit included.
 
     ``deadline`` is checked between rungs and inside one. A rung is a sequence of simplicial searches,
     one per class refinement, and each of those checks the clock between its restarts and inside a pivot
@@ -532,9 +519,6 @@ def solve_face_ladder(topo, arrays, od, mu, demanded, base, tied, x0,
     rather than repeated.
 
     ``checkpoint`` is what makes that true, and each refinement searches through its own file beneath it.
-    They shared one until 2026-09-16: the first refinement overwrote the second's state with its own and
-    then cleared it, so a face that had stored eleven hours of progress began again at the coarsest mesh
-    every time and a resumed run reproduced its predecessor level for level.
     """
     budgets = settings.ladder_budgets if budgets is None else budgets
     trail, best = [], None
@@ -560,10 +544,8 @@ def solve_face_ladder(topo, arrays, od, mu, demanded, base, tied, x0,
                                                  checkpoint=_sibling(checkpoint,
                                                                      name.replace(" ", "_")))
             except DeadlineReached as reached:
-                # The budget crossed inside the rung rather than between rungs. Where that happened is
-                # the whole diagnosis: a rung stopped before its first level has evaluated the blend a
-                # handful of times and searched nothing, which is a different statement about the face
-                # from a rung that searched and did not certify.
+                # The budget crossed inside the rung rather than between rungs, which the trail records
+                # apart from a rung that searched.
                 trail.append(dict(rung=name, status=f"time budget: {reached}", searched=False))
                 if progress is not None:
                     progress(f"leave {name}: time budget: {reached}")
@@ -596,15 +578,10 @@ def solve_face_ladder(topo, arrays, od, mu, demanded, base, tied, x0,
             break
 
     if out_of_time:
-        # The budget stopped a rung. Descending to a more expensive one would only be stopped sooner, so
-        # what is returned is the best face reached, marked as a stop rather than an answer. The rung has
-        # written its state, so a caller that wants it finished resubmits and the search continues from
-        # the level it reached.
+        # The budget stopped a rung. What is returned is the best face reached, marked as a stop. The
+        # rung has written its state, so a resubmitted run continues from the level it reached.
         if best is None:
-            # Nothing to hand back. A caller reading a report here would read the seed point as though
-            # it were an answer, which is what happened once: the complementarity and the inclusion
-            # violations at a point where every weight is one half are diagnostics of that point and say
-            # nothing about the face.
+            # Nothing to hand back: the seed point is not an answer.
             raise DeadlineReached(
                 f"{len(trail)} rung(s) tried, none searched: "
                 + "; ".join(str(entry.get("status")) for entry in trail))

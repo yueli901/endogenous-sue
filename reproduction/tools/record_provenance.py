@@ -1,8 +1,7 @@
 """Record the environment a reproduction would run in, and checksum the results it would read.
 
-Written to ``results/provenance/``. This is what makes "the numbers came out different" a question that
-can be
-answered rather than argued about.
+Written to ``results/provenance/``, so that a reproduction can be compared with the environment the
+records were produced in.
 
     python reproduction/tools/record_provenance.py
 """

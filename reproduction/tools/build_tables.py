@@ -1,14 +1,14 @@
-"""Build the manuscript's table bodies and generated macros from the stored results.
+"""Build the paper's table bodies and generated macros from the stored results.
 
-Every number the manuscript states about the corpus is produced here and spliced in, so that no value is
-typed by hand. A count that lives in prose drifts from the data it describes; a count that lives in a
-macro emitted by this script cannot, because the validator compares the two.
+Every number the paper states about the experiments is produced here, so that no value is typed by hand,
+and the validator compares the macros with the paper's source.
 
 Run with no arguments to print every table and macro. Pass names to print a subset.
 """
 from __future__ import annotations
 
 import argparse
+import functools
 import statistics
 import sys
 from pathlib import Path
@@ -18,34 +18,32 @@ sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "reproduction" / "tools"))
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
-from style import ARM_NAME, display, num, sci, span
+from style import ARM_NAME, display, num, sci
 
 from endogenous_sue.config import (
-    ACCURACY_NETWORKS,
-    BUDGET_SENSITIVE,
+    BUDGET_MULTIPLES,
     CERTIFICATE_TIER,
     DISPERSIONS,
-    EXCLUDED_NETWORKS,
-    FACE_CELL,
     MARGIN_REVISION,
     PATHBASED_K,
-    RECOVERY_DISPERSIONS,
-    RECOVERY_NETWORKS,
+    PLATEAU_RATIO,
+    SCALE_CELLS,
     SCREEN_NETWORKS,
     SCREEN_TAU_GRID,
-    SOLVED_BELOW,
-    SUPPORT_COMPARISON_DISPERSIONS,
     TAU_DEFAULT,
     TAU_GRID,
-    WALK_CELLS,
+    WITNESS_DIGITS,
 )
-from reproduction.exhibits.records import at_reference, load_records, stopped_short, trace_stages
+from reproduction.exhibits.records import (
+    STOPPED_SHORT_STATUSES,
+    at_reference,
+    load_records,
+    stopped_short,
+    trace_stages,
+    traced_rows,
+)
 
 RESULTS = REPO_ROOT / "results" / "reproduce"
-
-#: Networks shown in the main text's abridged radius table. The supplement carries all of them.
-RHO_EXAMPLES = ("SiouxFalls", "Eastern-Massachusetts", "Anaheim", "Winnipeg-Asymmetric",
-                "Chicago-Sketch", "Sydney")
 
 #: Emitted between groups of rows. The splicer keeps these, so a table typeset with an internal rule
 #: keeps it when its body is regenerated.
@@ -53,9 +51,8 @@ RULE = r"\midrule"
 
 
 def load(name: str) -> list[dict]:
-    """Records for one exhibit, across its shards, with the excluded networks filtered out once, here."""
-    return [record for record in load_records(name, RESULTS)
-            if record.get("network") not in EXCLUDED_NETWORKS]
+    """Records for one exhibit, across its shards."""
+    return load_records(name, RESULTS)
 
 
 def latest(records):
@@ -71,12 +68,6 @@ def row(cells) -> str:
     return " & ".join(cells) + r" \\"
 
 
-def spelled(n: int) -> str:
-    words = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
-             "eleven", "twelve"]
-    return words[n] if n < len(words) else str(n)
-
-
 def macro(name: str, value) -> None:
     print(f"\\newcommand{{\\{name}}}{{{value}}}")
 
@@ -85,407 +76,31 @@ def macro(name: str, value) -> None:
 # Tables
 # ---------------------------------------------------------------------------------------------------
 
-def corpus():
-    """Network sizes and the evidence tier each is in.
-
-    The tiers are the ones declared in :mod:`endogenous_sue.config` before the sweep ran. Reading them
-    back from whichever cells happen to be in the sink would make the tier a description of the run
-    rather than a commitment the run is judged against.
-    """
-    sweep = latest(load("corpus_sweep"))
-    if not sweep:
-        return
-    by_network = {}
-    for (network, _), record in sweep.items():
-        by_network.setdefault(network, record)
-
-    def tier(network):
-        if network in BUDGET_SENSITIVE:
-            return "budget-sensitive diagnostic"
-        return "certificate" if network in CERTIFICATE_TIER else "diagnostic"
-
-    for index, group in enumerate((
-            [item for item in by_network.items() if item[0] not in BUDGET_SENSITIVE],
-            [item for item in by_network.items() if item[0] in BUDGET_SENSITIVE])):
-        if index and group:
-            print(RULE)
-        for network, record in sorted(group, key=lambda item: item[1]["n_links"]):
-            print(row([f"{display(network):<32}", f"{record['n_nodes']}", f"{record['n_zones']}",
-                       f"{record['n_links']}", tier(network)]))
-
-
-def solved():
-    """The headline count, which requires the residual *and* conservation."""
-    sweep = latest(load("corpus_sweep"))
-    if not sweep:
-        return
-    # The corpus size includes terminal unresolved rows. Residual-based counts below deliberately do not:
-    # a budget-stopped row has no phase-two residual and is neither solved nor unsolved.
-    residuals = [record["residual"] for record in sweep.values() if record.get("residual") is not None]
-    passing_records = [record for record in sweep.values()
-                       if record.get("residual") is not None and record["residual"] < SOLVED_BELOW
-                       and record.get("conserves") is True]
-    print("% --- the solved headline ---")
-    macro("NRHOCELLS", len(sweep))
-    macro("NNETS", len({network for network, _ in sweep}))
-    macro("NDISP", spelled(len({mu for _, mu in sweep})))
-    macro("NSOLVED", len(passing_records))
-    macro("NUNSOLVED", spelled(len(residuals) - len(passing_records)))
-    # Cells that reached the end of a declared budget without the support settling. They carry no
-    # residual, so they are not in the counts above and cannot be read as solved or as unsolved: the
-    # quantity those two divide was never measured for them. Counted here so the text can say how many
-    # there are rather than leaving the difference between NRHOCELLS and the corpus unexplained.
-    unresolved = [key for key, record in sweep.items() if record.get("unresolved") is True]
-    macro("NUNRESOLVED", len(unresolved))
-    macro("NUNRESOLVEDNETS", len({network for network, _ in unresolved}))
-    reload_measured = [record for record in passing_records
-                       if record.get("strict_reload_defect") is not None]
-    macro("NRELOADCELLS", len(reload_measured))
-    macro("NRELOADBIGGER", sum(record["strict_reload_defect"] >= SOLVED_BELOW
-                                for record in reload_measured))
-    if passing_records:
-        macro("NSOLVEDWORST", sci(max(record["residual"] for record in passing_records)))
-
-
-def edsp():
-    """What the congestion-adaptive support changes against the free-flow one."""
-    records = latest(load("support_comparison"))
-    if not records:
-        return
-    by_network = {}
-    for (network, mu), record in sorted(records.items()):
-        if mu in SUPPORT_COMPARISON_DISPERSIONS:
-            by_network.setdefault(network, []).append(record)
-    for network, cells in sorted(by_network.items(), key=lambda item: item[1][0]["n_links"]):
-        moved = [record["support_moved"] for record in cells]
-        shares = [100.0 * record["moved_share"] for record in cells]
-        differences = [record["flow_difference"] for record in cells]
-        moved_cell = span(moved, digits=0, tol=0.5)
-        share_cell = span(shares, digits=1, tol=0.05).replace("$", "") + r"\%"
-        print(row([f"{display(network):<28}", moved_cell, share_cell, span(differences)]))
-
-
-def rho():
-    """The spectral radius at equilibrium, one column per dispersion.
-
-    A value at or above one means the full-graph value function does not exist, so the comparator has
-    nothing to offer at that cell. Those entries are set in bold.
-    """
-    records = latest(load("full_graph"))
-    if not records:
-        return
-    # The declared grid, not whatever the sink holds. The accuracy comparison adds dispersions to the
-    # same sink and they would otherwise widen this table past the columns it is typeset with.
-    grid = sorted(DISPERSIONS)
-    by_network = {}
-    for (network, mu), record in records.items():
-        by_network.setdefault(network, {})[mu] = record
-    for network, cells in sorted(by_network.items(),
-                                 key=lambda item: min(r["n_links"] for r in item[1].values())):
-        columns = []
-        for mu in grid:
-            record = cells.get(mu)
-            if record is None:
-                columns.append("---")
-                continue
-            radius = record.get("radius_equilibrium")
-            if radius is None:
-                columns.append("n.r.")
-                continue
-            text = f"{radius:.2f}" if radius == radius else "---"
-            columns.append(f"\\(\\mathbf{{{text}}}\\)" if record.get("well_posed") is False else text)
-        print(row([f"{display(network):<32}"] + columns))
-    # Counted over the declared corpus grid only. The accuracy comparison adds dispersions to this same
-    # sink, and counting those too would report a fraction whose denominator is not the one the sentence
-    # beside it states.
-    on_grid = {cell: record for cell, record in records.items()
-               if cell[1] in set(DISPERSIONS) and record.get("radius_equilibrium") is not None}
-    failing_cells = sum(1 for record in on_grid.values() if record.get("well_posed") is False)
-    failing_networks = len({network for (network, _), record in on_grid.items()
-                            if record.get("well_posed") is False})
-    print("% --- full-graph feasibility ---")
-    macro("NRHONETS", len({network for network, _ in on_grid}))
-    macro("NRHORESOLVED", len(on_grid))
-    macro("NRHOFAILNETS", failing_networks)
-    macro("NRHOFAILCELLS", failing_cells)
-
-
-def rho_examples():
-    """The abridged global radius screen in the main text."""
-    records = latest(load("full_graph"))
-    for network in RHO_EXAMPLES:
-        record = records.get((network, 1.0))
-        if record is None:
-            continue
-        radius = record.get("radius_equilibrium")
-        if radius is None:
-            print(row([f"{display(network):<28}", "n.r.", "not resolved"]))
-            continue
-        status = "well defined" if record["well_posed"] else "global screen fails"
-        print(row([f"{display(network):<28}", f"{radius:.2f}", status]))
-
-
-def _log_fit(mus, differences):
-    """Descriptive log-log slope and coefficient of determination for the observed differences."""
-    import numpy as np
-
-    pairs = [(mu, value) for mu, value in zip(mus, differences)
-             if value is not None and value > 0.0 and mu > 0.0]
-    if len(pairs) < 3:
-        return None, None
-    x = np.log(np.array([mu for mu, _ in pairs]))
-    y = np.log(np.array([value for _, value in pairs]))
-    slope, intercept = np.polyfit(x, y, 1)
-    predicted = slope * x + intercept
-    total = float(((y - y.mean()) ** 2).sum())
-    residual = float(((y - predicted) ** 2).sum())
-    return float(-slope), (1.0 - residual / total if total > 0 else None)
-
-
-def comparison():
-    """Restricted/full-graph differences where the declared global screen passes."""
-    records = latest(load("full_graph"))
-    margins = latest(load("solution_set"))
-    if not records:
-        return
-    by_network = {}
-    for (network, mu), record in records.items():
-        if record.get("flow_difference") is not None:
-            by_network.setdefault(network, []).append((mu, record))
-    for network, cells in sorted(by_network.items(),
-                                 key=lambda item: item[1][0][1]["n_links"]):
-        cells.sort()
-        mus = [mu for mu, _ in cells]
-        differences = [record["flow_difference"] for _, record in cells]
-        slope, fit = _log_fit(mus, differences)
-        # The path-excess margin, which is what the column is headed with. The isolation margin is a
-        # different quantity: it admits tied links and is zero wherever a tie exists, so printing it here
-        # would report one margin under another's name.
-        reported = [margins[(network, mu)]["path_excess_margin"] for mu in mus
-                    if margins.get((network, mu), {}).get("path_excess_margin") is not None]
-        print(row([f"{display(network):<28}",
-                   f"{mus[0]:g}--{mus[-1]:g}", f"{len(cells)}",
-                   sci(differences[0]), sci(differences[-1]),
-                   f"{slope:.2f}" if slope is not None else "---",
-                   f"{fit:.3f}" if fit is not None else "---",
-                   span(reported, digits=2)]))
-
-
-def accuracy():
-    """Descriptive fit on the one network where the comparator runs across a finer grid."""
-    records = latest(load("full_graph"))
-    cells = sorted((mu, record) for (network, mu), record in records.items()
-                   if network in ACCURACY_NETWORKS and record.get("flow_difference") is not None)
-    if len(cells) < 3:
-        return
-    mus = [mu for mu, _ in cells]
-    differences = [record["flow_difference"] for _, record in cells]
-    print("% --- the restricted/full-graph comparison ---")
-    macro("ACCNET", display(ACCURACY_NETWORKS[0]))
-    macro("ACCLO", sci(differences[0]).strip("$"))
-    macro("ACCHI", sci(differences[-1]).strip("$"))
-    macro("ACCMULO", f"{mus[0]:g}")
-    macro("ACCMUHI", f"{mus[-1]:g}")
-    macro("ACCPOINTS", len(cells))
-
-
-def recovery():
-    """Whether the dispersion parameter can be recovered from the flows it produced."""
-    records = latest(load("full_graph"))
-    rows = [records[(network, mu)] for network in RECOVERY_NETWORKS for mu in RECOVERY_DISPERSIONS
-            if records.get((network, mu), {}).get("recovered_mu") is not None]
-    for record in rows:
-        print(row([f"{display(record['network']):<28}", f"${record['mu']:g}$",
-                   f"${record['recovered_mu']:.8f}$", sci(record["recovery_error"]),
-                   f"{record['recovery_solves']}", f"{record['recovery_seconds']:.1f}"]))
+def certified_witness() -> dict:
+    """The summary rows of the certified witness, keyed by dispersion, the last written winning."""
+    return {float(record["mu"]): record for record in load("witness_certified") if "n_candidates" in record}
 
 
 def witness():
-    """Independent exhaustive checks of the five-node strict non-existence witness."""
+    """Independent exhaustive checks of the five-node strict non-existence witness.
+
+    The last two columns are the certified enumeration's: the candidates whose verdict its error bound
+    proves, of all the candidates, and the largest bound on a gap over them. They read n.r. at a
+    dispersion it has not run.
+    """
     summaries = sorted((record for record in load("witness") if "n_orderings" in record),
                        key=lambda record: float(record["mu"]))
+    certified = certified_witness()
     for record in summaries:
+        proved = certified.get(float(record["mu"]))
+        if proved is None:
+            decided, bound = "n.r.", "n.r."
+        else:
+            decided = f"{proved['n_rejected'] + proved['n_reproducing']} of {proved['n_candidates']}"
+            bound = sci(proved["largest_gap_bound"], 0) if proved["largest_gap_bound"] else "$0$"
         print(row([f"{float(record['mu']):g}", f"{record['n_orderings']}",
                    f"{record['n_serving_all_demand']}", f"{record['n_subsets']}",
-                   f"{record['n_fixed_points']}"]))
-
-
-def certificate_records():
-    """Certificate-sweep cells on the declared tier.
-
-    A cell from a network outside the tier is a probe, not a reported row: the tier is what the counts in
-    the text are stated over, and admitting whatever else was swept would make those counts a description
-    of the run.
-    """
-    return {cell: record for cell, record in latest(load("certificate_sweep")).items()
-            if cell[0] in CERTIFICATE_TIER}
-
-
-def _tie_rows(networks):
-    records = certificate_records()
-    by_network = {}
-    for (network, mu), record in records.items():
-        if network in networks:
-            by_network.setdefault(network, []).append((mu, record))
-    for position, network in enumerate(sorted(by_network,
-                                              key=lambda name: by_network[name][0][1]["n_links"])):
-        cells = sorted(by_network[network])
-        if position:
-            print(RULE)
-        for index, (mu, record) in enumerate(cells):
-            label = display(network) if index == 0 else ""
-            pairs, links = record["n_tied_pairs"], record["n_tied_links"]
-            overcount = f"{pairs / links:.1f}" if links else "---"
-            print(row([f"{label:<28}", f"${mu:g}$", f"${pairs}$", overcount,
-                       num(record.get("smallest_tie_cost")), num(record.get("exclusion_margin"))]))
-
-
-def _certificate_networks():
-    """The tier's networks that the sink actually holds, smallest first."""
-    records = certificate_records()
-    return sorted({network for network, _ in records},
-                  key=lambda name: min(record["n_links"] for (other, _), record in records.items()
-                                       if other == name))
-
-
-def ties_a():
-    """The first half of the tie inventory, by network size."""
-    networks = _certificate_networks()
-    _tie_rows(set(networks[:len(networks) // 2 + len(networks) % 2]))
-
-
-def ties_b():
-    """The second half of the tie inventory, and the certificate counts."""
-    networks = _certificate_networks()
-    _tie_rows(set(networks[len(networks) // 2 + len(networks) % 2:]))
-    records = certificate_records()
-    if not records:
-        return
-    print("% --- the certificate tier ---")
-    macro("NCERTTOTAL", len(records))
-    macro("NCERTPASS", sum(1 for record in records.values() if record["certified"]))
-    macro("NCERTNETS", len(networks))
-
-
-#: Phase-one stopping criteria that establish the support is final. On any other criterion the run
-#: stopped for a reason that says nothing about the support, and no iteration count can be quoted as the
-#: one it froze at.
-SUPPORT_FROZEN_ON = ("support settled", "exactness bound")
-
-
-def _fixed_at(record) -> str:
-    """The iteration the support froze at, or why no such iteration can be quoted.
-
-    ``n.r.`` is not zero and not "never": it is the diagnostic having gone unrecorded, which is what a
-    record produced before the criterion existed looks like. Printing a number there would report a
-    measurement that was never taken.
-    """
-    stopped_on = record.get("phase1_stopped_on")
-    if stopped_on is None or record.get("phase1_iterations") is None:
-        return "n.r."
-    if stopped_on in SUPPORT_FROZEN_ON:
-        return f"${record['phase1_iterations']}$"
-    return "not fixed"
-
-
-def timing():
-    """What the two phases cost on an idle machine."""
-    records = latest(load("convergence"))
-    if not records:
-        return
-    cells = [record for (network, mu), record in records.items() if mu == 1.0]
-    for record in sorted(cells, key=lambda item: item["n_links"]):
-        print(row([f"{display(record['network']):<32}", f"${record['n_links']}$", _fixed_at(record),
-                   num(record["phase1_seconds"], digits=2), num(record["phase2_seconds"], digits=2),
-                   sci(record["residual"])]))
-    print("% --- timing conditions ---")
-    macro("NCLOCKCELLS", len(records))
-    cores = {record.get("cores") for record in records.values() if record.get("cores")}
-    if len(cores) == 1:
-        macro("TCORES", cores.pop())
-    loads = [record.get("load_average") for record in records.values()
-             if record.get("load_average") is not None]
-    if loads:
-        macro("TLOAD", f"{max(loads):.2f}")
-
-
-def certification():
-    """What a certificate costs to check, against what a certifiable flow costs to reach.
-
-    The two are separate quantities and the paragraph that quotes them says so. Checking is timed on the
-    timing cells, where the machine is known to be idle; reaching is the certificate sweep's own wall
-    time, which is not comparable across machines and is reported as a range.
-    """
-    timings = latest(load("convergence"))
-    certificates = certificate_records()
-    if not timings and not certificates:
-        return
-    print("% --- certification cost ---")
-    # Named ``strict_certify_seconds`` from 2026-09-20; rows written before that carry the older
-    # name. Both are the same measurement -- the strict check on the timed flow -- so both are read.
-    checks = [(record.get("strict_certify_seconds") or record.get("certify_seconds")) * 1e3
-              for record in timings.values()
-              if (record.get("strict_certify_seconds") or record.get("certify_seconds"))
-              is not None]
-    if checks:
-        low, high = min(checks), max(checks)
-        macro("TCHECKLO", f"{low:.2g}")
-        macro("TCHECKHI", (sci(high).strip("$") if high >= 100.0 else f"{high:.2g}"))
-    if not certificates:
-        return
-    feasible = [record for record in certificates.values() if record.get("certified")]
-    if feasible:
-        macro("TFEASLO", f"{min(record['seconds'] for record in feasible):.2g}")
-        upper = max(record["seconds"] for record in feasible)
-        macro("TFEASHI", sci(upper).strip("$"))
-        macro("NFEASCELLS", len(feasible))
-    macro("NANSCELLS", sum(1 for record in certificates.values() if record.get("kind") == "strict"))
-    macro("NTIEFREE", sum(1 for record in certificates.values()
-                          if record.get("n_tied_pairs") == 0))
-    slowest = max(certificates.values(), key=lambda record: record.get("seconds", 0.0))
-    macro("TFACEHI", f"{slowest['seconds'] / 3600.0:.1f}")
-    macro("TFACENET", display(slowest["network"]))
-    macro("TFACEMU", f"{slowest['mu']:g}")
-
-
-def walk():
-    """What the instrumented active-set walks did, against the bound that counts the same events.
-
-    Two cells, declared in the configuration rather than chosen from whichever ran, because a count
-    quoted as evidence about the mechanics has to be about a cell someone decided on beforehand.
-    """
-    records = latest(load("certificate_sweep"))
-    instrumented = [(network, mu) for network, mu in WALK_CELLS
-                    if ((records.get((network, mu), {}).get("tied") or {}).get("walk"))]
-    if not instrumented:
-        return
-    print("% --- walk instrumentation ---")
-    for index, (network, mu) in enumerate(instrumented, start=1):
-        counters = records[(network, mu)]["tied"]["walk"]
-        suffix = "A" if index == 1 else "B"
-        macro(f"WALKNET{suffix}", display(network))
-        macro(f"WALKMU{suffix}", f"{mu:g}")
-        macro(f"WALKLIVE{suffix}", counters["live_initial"])
-        macro(f"WALKPIVOTS{suffix}", counters["pivots"])
-        macro(f"WALKCROSS{suffix}", counters["crossings"])
-        macro(f"WALKSET{suffix}", counters["working_set"])
-        macro(f"WALKWEIGHTS{suffix}", counters["interior"])
-        record = records[(network, mu)]
-        macro(f"WALKBOUND{suffix}", 2 * record["n_zones"] * record["n_links"])
-
-
-def face():
-    """The local dimension of the equilibrium manifold on the one cell it is measured on."""
-    record = latest(load("certificate_sweep")).get(FACE_CELL)
-    tied = (record or {}).get("tied") or {}
-    if tied.get("manifold_dimension") is None:
-        return
-    print("% --- the certified face ---")
-    macro("FACENET", display(FACE_CELL[0]))
-    macro("FACEMU", f"{FACE_CELL[1]:g}")
-    macro("FACEGROUPS", tied["n_interior"])
-    macro("FACERANK", tied["gap_rank"])
-    macro("FACEDIM", tied["manifold_dimension"])
+                   f"{record['n_fixed_points']}", decided, bound]))
 
 
 def uniqueness():
@@ -503,7 +118,7 @@ def uniqueness():
 
 
 # ---------------------------------------------------------------------------------------------------
-# Revision 0: the sharpness-keyed exhibits (manuscript/revision0/PLAN.md, section 2)
+# The sharpness-keyed exhibits
 # ---------------------------------------------------------------------------------------------------
 
 ARMS = tuple((arm, ARM_NAME[arm]) for arm in ("fixed", "practical", "exact", "pathbased"))
@@ -561,9 +176,8 @@ def _marked_notes(marked):
 def screen_table():
     """The full-graph threshold per network: the smallest sharpness at which the rule screen passes.
 
-    Beside it, the sharpness at which the first submission's global screen would have passed, so the
-    reader sees what the transit rule changes, and the blocked-transit sensitivity where it differs
-    from the data's own rule.
+    Beside it, the sharpness at which the global screen over every link passes, and the blocked-transit
+    sensitivity where it differs from the data's own rule.
     """
     cells = latest_tau(load("screen"))
     print(row(["network", r"$\bar c$", r"$\tau_{\mathrm{FG}}$ (rule)", r"$\tau$ (global screen)",
@@ -593,15 +207,20 @@ def screen_table():
 
 
 def _distance_table(reference: str, label: str):
+    """Each model's distance to one reference, by sharpness. The models of the consistency task, and
+    path-based logit by column generation from its own exhibit, whose rows carry the
+    same fields under the prefix ``cg`` with the reference solved from its own flow."""
     cells = latest_tau(load("consistency"))
+    generated = latest_tau(load("pathbased_cg"))
     print(row(["network", "model"] + _tau_columns()))
     print(RULE)
     marked = {AT_REFERENCE: {}, STOPPED_SHORT: {}, REFERENCE_SHORT: {}}
     for network in CERTIFICATE_TIER:
-        for arm, name in ARMS:
+        for arm, name in ARMS + (("cg", ARM_NAME["cg"]),):
+            source = generated if arm == "cg" else cells
             values = []
             for tau in TAU_GRID:
-                record = cells.get((network, float(tau))) or {}
+                record = source.get((network, float(tau))) or {}
                 text = _cell(record.get(f"{arm}_vs_{reference}_cost_rel"))
                 where = f"{display(network)} tau={tau:g}"
                 if at_reference(record, arm, reference):
@@ -625,8 +244,9 @@ def _distance_table(reference: str, label: str):
 def dichotomy():
     """Relative cost distance of each model to the full-graph equilibrium, by sharpness.
 
-    The theory predicts a fall for the endogenous support (Theorem A) and a floor for the fixed one
-    (Theorem D). A cell reads n.d. where the full graph is ill posed at that sharpness.
+    The theory predicts a fall for the endogenous support (exponential consistency) and a floor for the
+    fixed one (the exclusion error of the free-flow support). A cell reads n.d. where the full graph is
+    ill posed at that sharpness.
     """
     _distance_table("full", "distance to the full-graph equilibrium, relative l2 in cost")
     cells = latest_tau(load("consistency"))
@@ -641,24 +261,37 @@ def dichotomy():
 def anchor():
     """Relative cost distance of each model to the deterministic equilibrium, by sharpness.
 
-    Defined at every cell. The endogenous support's distance should fall (Theorem C), the fixed
-    support's should not where the deterministic flow uses a link it excludes (Theorem D).
+    Defined at every cell. The endogenous support's distance falls with the sharpness, the fixed
+    support's does not where the deterministic flow uses a link it excludes.
     """
     _distance_table("ue", "distance to the deterministic equilibrium, relative l2 in cost")
+
+
+def _generated_time(record) -> str:
+    """Column generation's time on one cell, marked where the arm stopped at its round limit."""
+    if record is None or record.get("cg_seconds") is None:
+        return "n.r."
+    text = num(record["cg_seconds"], 1)
+    return text + STOPPED_SHORT if record.get("cg_status") in STOPPED_SHORT_STATUSES else text
 
 
 def timing_arms():
     """Wall time of every arm at the default sharpness, and the practical route's worst over the grid.
 
-    All arms of a cell ran in one task on one node with the same core count. The exact route's time is
-    the certificate sweep's own record of its cell. A cell that ran out its budget without a verdict
-    prints unres., because n.r. would say it was never run.
+    The arms of the consistency task ran in one task on one node with the same core count, and the
+    free-flow support and column generation each in a task of the same size: the free-flow support in
+    the budget trace, which times it after the kernels are compiled, and column generation in its own
+    exhibit. The exact route's time is the certificate sweep's, by ``exact_time``. A cell that ran out
+    its budget without a verdict prints unres., because n.r. would say it was never run.
     """
     cells = latest_tau(load("consistency"))
     certificates = latest_tau(load("certificate_tau"))
+    timings = latest_tau(load("exact_timing"))
+    traces = latest_tau(load("budget_trace"))
+    generated = latest_tau(load("pathbased_cg"))
     print(row(["network", f"{ARM_NAME['fixed']} (s)", "ours, practical route (s)", "ours, exact route (s)",
-               "path set (s)", f"{ARM_NAME['pathbased']} (s)", f"{ARM_NAME['full']} (s)",
-               r"ours, practical route, worst over $\tau$ (s)"]))
+               "path set (s)", f"{ARM_NAME['pathbased']} (s)", f"{ARM_NAME['cg']} (s)",
+               f"{ARM_NAME['full']} (s)", r"ours, practical route, worst over $\tau$ (s)"]))
     print(RULE)
     marked = {STOPPED_SHORT: {}}
 
@@ -678,57 +311,23 @@ def timing_arms():
         if record is None:
             continue
         worst = max((cells[key].get("practical_seconds") or 0.0) for key in cells if key[0] == network)
-        if record.get("exact_seconds"):
-            exact = num(record["exact_seconds"], 1)
-        elif (certificates.get((network, float(TAU_DEFAULT))) or {}).get("unresolved"):
+        certificate = certificates.get((network, float(TAU_DEFAULT)))
+        exact_seconds = (exact_time(certificate, timings)
+                         if certificate is not None and certificate.get("certified") else None)
+        if exact_seconds is not None:
+            exact = num(exact_seconds, 1)
+        elif (certificate or {}).get("unresolved"):
             exact = "unres."
         else:
             exact = "n.r."
-        print(row([display(network), num(record.get("fixed_seconds"), 1),
+        fixed_seconds = free_flow_time(network, TAU_DEFAULT, traces)
+        print(row([display(network), num(fixed_seconds, 1) if fixed_seconds is not None else "n.r.",
                    num(record.get("practical_seconds"), 1), exact,
                    num(record.get("pathbased_generation_seconds"), 1)
                    if record.get("pathbased_generation_seconds") is not None else "n.r.",
                    timed(record, "pathbased", ARM_NAME["pathbased"], "n.r."),
+                   _generated_time(generated.get((network, float(TAU_DEFAULT)))),
                    timed(record, "full", ARM_NAME["full"], "n.d."), num(worst, 1)]))
-    _marked_notes(marked)
-
-
-def cost_table():
-    """The main text's wall times at the default sharpness: every model but the exact route.
-
-    The exact route's time depends on the regime of the cell and not on its size, from seconds on a
-    strict cell to hours on a relaxed one, so one column at one sharpness describes it badly. The
-    text gives it by regime, `exact_cells` gives it for every cell, and `timing_arms` keeps the column
-    for the supplement. The rows and the other columns are those of `timing_arms`, with the practical
-    route's two times side by side and the two times of path-based logit side by side.
-    """
-    cells = latest_tau(load("consistency"))
-    print(row(["network", f"{ARM_NAME['fixed']} (s)", "ours, practical route (s)",
-               r"ours, practical route, worst over $\tau$ (s)", "path set (s)",
-               f"{ARM_NAME['pathbased']} (s)", f"{ARM_NAME['full']} (s)"]))
-    print(RULE)
-    marked = {STOPPED_SHORT: {}}
-
-    def timed(record, arm, missing):
-        seconds = record.get(f"{arm}_seconds")
-        if seconds is None:
-            return missing
-        if not stopped_short(record, arm):
-            return num(seconds, 1)
-        marked[STOPPED_SHORT][f"{display(record['network'])}, {ARM_NAME[arm]}"] = record.get(
-            "full_final_gap" if arm == "full" else f"{arm}_gap")
-        return num(seconds, 1) + STOPPED_SHORT
-
-    for network in CERTIFICATE_TIER:
-        record = cells.get((network, float(TAU_DEFAULT)))
-        if record is None:
-            continue
-        worst = max((cells[key].get("practical_seconds") or 0.0) for key in cells if key[0] == network)
-        print(row([display(network), num(record.get("fixed_seconds"), 1),
-                   num(record.get("practical_seconds"), 1), num(worst, 1),
-                   num(record.get("pathbased_generation_seconds"), 1)
-                   if record.get("pathbased_generation_seconds") is not None else "n.r.",
-                   timed(record, "pathbased", "n.r."), timed(record, "full", "n.d.")]))
     _marked_notes(marked)
 
 
@@ -736,13 +335,10 @@ def gap_certificate():
     """The slope-free certificate in use, on each network at the smallest grid sharpness at which the
     full graph is solved there.
 
-    For the fixed and the practical arm: the entropy gap E, which is the bound of Theorem A' as the
-    paper states it from 2026-11-16, and the product gap measured after solving the full graph. The
-    last column is the bound's looseness. Until that date the bound was 2(G + E) with the full-graph
-    gap G, under convex costs. The product gap is at most E alone, with no convexity, and G is no
-    longer read. The printed sharpness is chosen by where the full graph is solved and not by the
-    bound, and the counts cover every cell. At the default sharpness the full graph is solved on one
-    network only, which is why the table is not printed there.
+    For the fixed and the practical arm: the entropy gap E, the bound of the certificate against the
+    full-graph model, and the product gap measured after solving the full graph. The last column is the
+    bound's looseness. The printed sharpness is chosen by where the full graph is solved, and the counts
+    cover every cell.
     """
     cells = latest_tau(load("consistency"))
     print(row(["network", r"$\tau$", "model", "$E$", r"$\sum|\Delta c||\Delta x|$", "ratio"]))
@@ -778,8 +374,7 @@ def gap_certificate():
 
 #: A distance enters the rate fit when it is at least this many times the final residual of the
 #: full-graph solve it is measured against. Below that the solve cannot tell the two flows apart, and
-#: the point reports the solve's resolution and not the model's distance. Fixed in the plan
-#: (section 2.5, 2026-11-16) on a finding logged on 2026-11-15, before the rows it is applied to.
+#: the point reports the solve's resolution and not the model's distance.
 RATE_RESOLUTION = 10.0
 
 #: Points a rate is fitted on at the least.
@@ -787,12 +382,8 @@ RATE_POINTS = 3
 
 
 def _margin(record, field="excess_margin"):
-    """The exclusion margin a row records, or nothing where the row predates the current definition.
-
-    A row without the current stamp holds the minimum over links with a negative gap only
-    (``config.MARGIN_REVISION``). Printed beside a corrected value it would be one quantity under
-    another's heading, so it reads as not recorded.
-    """
+    """The exclusion margin a row records, or nothing where the row does not carry the current stamp
+    (``config.MARGIN_REVISION``)."""
     return record.get(field) if record.get("margin_revision") == MARGIN_REVISION else None
 
 
@@ -806,7 +397,7 @@ def rates():
     """The fitted decay rate of the practical route's distance to the full graph against the excess
     margin, per network, over the cells where the full graph is solved and the distance is resolved.
 
-    Theorem A predicts ln d <= const - (mu - nu0) Delta_ex, so the slope of ln d against mu should be at
+    Exponential consistency gives ln d <= const - (mu - nu0) Delta_ex, so the slope of ln d against mu is at
     least as steep as minus the smallest excess margin over the cells. Three points make a fit. A cell
     whose distance is below ``RATE_RESOLUTION`` times the final residual of its full-graph solve is
     left out: the solve was started at the practical flow, and such a distance is its own rounding.
@@ -835,11 +426,11 @@ def rates():
         distances = [record["practical_vs_full_cost_rel"] for record in rows]
         slope = _semilog_rate(mus, distances)
         margins = [_margin(record) for record in rows]
-        stale = sum(margin is None for margin in margins)
-        if stale:
-            notes.append(f"% {display(network)}: the margin of {stale} of {len(rows)} fitted cell(s) is "
-                         f"not recorded under {MARGIN_REVISION}, so no margin is printed")
-        smallest = None if stale else min(margins)
+        unstamped = sum(margin is None for margin in margins)
+        if unstamped:
+            notes.append(f"% {display(network)}: the margin of {unstamped} of {len(rows)} fitted cell(s) "
+                         f"is not recorded under {MARGIN_REVISION}, so no margin is printed")
+        smallest = None if unstamped else min(margins)
         print(row([display(network), str(len(rows)), num(slope, 3),
                    num(smallest, 3) if smallest is not None else "n.r.",
                    num(slope / smallest, 2) if smallest else "n.r."]))
@@ -861,7 +452,7 @@ def rates():
 
 
 def _semilog_rate(mus, distances):
-    """The decay rate: minus the slope of ln(distance) against mu, which is what Theorem A bounds."""
+    """The decay rate: minus the slope of ln(distance) against mu, which exponential consistency bounds."""
     import numpy as np
 
     pairs = [(mu, value) for mu, value in zip(mus, distances) if value and value > 0.0]
@@ -873,19 +464,32 @@ def _semilog_rate(mus, distances):
     return float(-slope)
 
 
+def _gap_floor(network: str, restricted: dict) -> str:
+    """The relative gap of the user equilibrium restricted to the free-flow support, as a table cell
+    (the proposition on the relative gap): the free-flow support's own relative gap tends to it as the
+    sensitivity grows, and it is positive exactly when no user-equilibrium flow is feasible on that
+    support, the hypothesis of the theorem on the exclusion error. ``n.r.`` where the restricted solve
+    has no converged row."""
+    record = restricted.get((network, float(TAU_GRID[-1])))
+    if (record is None or not record.get("restricted_converged")
+            or record.get("restricted_gap_to_ue") is None):
+        return "n.r."
+    return f"{100 * record['restricted_gap_to_ue']:.2f}\\%"
+
+
 def regime_table():
     """Where each network sits in the phase picture.
 
-    The deterministic equilibrium's isolation margin (zero is a tie at the deterministic limit, where
-    Theorem C is silent), the tied pairs behind a zero margin and how many of them are persistent (the
-    split the tied-limit theorem is stated with), the share of the deterministic flow on pairs the
-    free-flow support excludes (nonzero is the hypothesis of Theorem D), the sharpness values of the
-    grid at which a strict equilibrium was certified, with the ties its cost carries at the first of
-    them, the smallest sharpness with a strict tie-free certificate, and the smallest at which the
-    full graph is well posed at free flow.
+    The deterministic equilibrium's isolation margin (zero is a tie at the deterministic limit), the
+    tied pairs behind a zero margin and how many of them are persistent (the split the tied-limit
+    theorem is stated with), the share of the deterministic flow on pairs the free-flow support
+    excludes, in one split of that flow by destination, the floor of the free-flow support's relative
+    gap (``_gap_floor``, positive exactly when the hypothesis of the exclusion-error theorem holds), the
+    sharpness values of the grid at which a strict equilibrium was certified, with the ties its cost
+    carries at the first of them, the smallest sharpness with a strict tie-free certificate, and the
+    smallest at which the full graph is well posed at free flow.
 
-    A row written before a field existed prints ``n.r.`` in its column. It does not print zero: a
-    zero there says the deterministic equilibrium was looked at and found tie-free.
+    A row without a field prints ``n.r.`` in its column.
 
     A threshold is a statement about the cells that carry a certified verdict. Where every cell of a
     network's grid carries one and none is strict, the entry says the regime starts beyond the grid.
@@ -893,11 +497,13 @@ def regime_table():
     prints ``n.r.`` and a filled one is starred, because the cell without a verdict could be strict.
     """
     cells = latest_tau(load("regimes"))
+    restricted = latest_tau(load("restricted_ue"))
     beyond = f"$>{max(TAU_GRID):g}$"
     star = r"\textsuperscript{*}"
     print(row(["network", r"$\Delta_{\mathrm{iso}}(c^{\mathrm{UE}})$",
                r"tied pairs at $c^{\mathrm{UE}}$", "of which persistent",
                r"$\Delta_{\mathrm{ex}}(c^{\mathrm{UE}})$", "UE flow excluded by free-flow support",
+               "gap floor of free-flow support",
                r"certified strict at $\tau$", "tied pairs at the first", "of which persistent",
                r"strict and tie-free from $\tau$", r"full graph from $\tau$", "UE gap"]))
     print(RULE)
@@ -943,13 +549,19 @@ def regime_table():
                    "n.r." if persistent is None else f"{persistent}",
                    _cell(_margin(record, "ue_excess_margin"), 2, missing="n.r."),
                    f"{100 * record.get('free_flow_excluded_share', 0):.2f}\\%",
+                   _gap_floor(network, restricted),
                    strict_text, *counts, tie_free_text,
                    f"{record['full_graph_threshold']:g}" if record.get("full_graph_threshold")
                    else "none", sci(record.get("ue_relative_gap"), 1)]))
     for network, taus in without_verdict.items():
         print(f"% {network}: no certified verdict at tau = {', '.join(f'{tau:g}' for tau in taus)}")
-    # The hypothesis of Theorem D, network by network: user-equilibrium flow on pairs the free-flow
-    # support excludes. A row without the field is not counted as a network without such flow.
+    # Chicago-Sketch's exclusion margin at the user-equilibrium cost, which Section S6 states, positive
+    # under the declared reading of its zones (config.DEDICATED_CENTROID_NETWORKS).
+    chicago = next((record for (name, _), record in cells.items() if name == "Chicago-Sketch"), None)
+    if chicago is not None and _margin(chicago, "ue_excess_margin") is not None:
+        macro("EXCLMARGINCHI", _bare(_margin(chicago, "ue_excess_margin"), 3))
+    # The hypothesis of the exclusion-error theorem, network by network: user-equilibrium flow on pairs
+    # the free-flow support excludes. A row without the field is not counted as a network without it.
     measured = [(share, pairs) for share, pairs in excluded if share is not None and pairs is not None]
     if measured:
         macro("NEXCLNETS", sum(1 for _, pairs in measured if pairs > 0))
@@ -957,8 +569,7 @@ def regime_table():
         macro("EXCLSHAREMIN", _bare(100 * min(share for share, _ in measured)))
         macro("EXCLSHAREMAX", _bare(100 * max(share for share, _ in measured)))
     if cells and all("strict_certified_taus" in record for record in cells.values()):
-        # Emitted only from rows that carry the field: a count over rows written before it existed
-        # would be a zero that nobody measured.
+    # Emitted only from rows that carry the field.
         macro("NSTRICTNETS", len({name for (name, _), record in cells.items()
                                   if record["strict_certified_taus"]}))
 
@@ -968,7 +579,8 @@ def regimes_main():
 
     What the two regime theorems are stated with, and what the grid shows of them. At the user
     equilibrium cost: the isolation margin, the tied pairs behind a zero margin, how many of them are
-    persistent, and the share of the flow on pairs the free-flow support excludes. On the grid: the
+    persistent, the share of the flow on pairs the free-flow support excludes in one split by
+    destination, and the floor of the free-flow support's relative gap (``_gap_floor``). On the grid: the
     smallest value from which every cell to the sharp end carries a certified strict equilibrium, with
     the ties its cost carries there and how many are persistent. The excess margin, the tie-free
     threshold, the full-graph threshold and the gap of the deterministic solve stay in the full table.
@@ -979,11 +591,12 @@ def regimes_main():
     no certified verdict. No macro is emitted here: `regime_table` emits them once.
     """
     cells = latest_tau(load("regimes"))
+    restricted = latest_tau(load("restricted_ue"))
     grid = sorted(float(tau) for tau in TAU_GRID)
     beyond = f"$>{max(grid):g}$"
     star = r"\textsuperscript{*}"
     print(row(["network", r"$\Delta_{\mathrm{iso}}(c^{\mathrm{UE}})$", "tied pairs", "persistent",
-               "UE flow excluded", r"strict from $\tau$", "tied pairs", "persistent"]))
+               "UE flow excluded", "gap floor", r"strict from $\tau$", "tied pairs", "persistent"]))
     print(RULE)
     for network in CERTIFICATE_TIER:
         rows = {tau: record for (name, tau), record in cells.items() if name == network}
@@ -1014,13 +627,11 @@ def regimes_main():
                    "n.r." if persistent is None else f"{persistent}",
                    "n.r." if record.get("free_flow_excluded_share") is None
                    else f"{100 * record['free_flow_excluded_share']:.2f}\\%",
-                   strict_text, *counts]))
+                   _gap_floor(network, restricted), strict_text, *counts]))
 
 
 def inventory_table():
-    """The tie inventory of every deposited certified flow, recomputed from the flow. Replaces the counts
-    the certificate rows carry. The recomputed count is the record's: the count deposited with a flow
-    stays in that flow's row and is not printed beside it."""
+    """The tie inventory of every deposited certified flow, computed from the flow."""
     records = latest(load("inventory"))
     print(row(["network"] + [f"$\\mu={value:g}$" for value in DISPERSIONS]))
     print(RULE)
@@ -1046,7 +657,7 @@ def _bare(value, digits: int = 2) -> str:
 
 
 def tier_table():
-    """The benchmark networks of the revision: sizes and the scale that resolves sharpness to dispersion.
+    """The benchmark networks: sizes and the scale that resolves sharpness to dispersion.
 
     The scale is read from the comparison rows, which record it, so the table and the cells agree.
     """
@@ -1113,6 +724,29 @@ def headlines():
     macro("NFGCELLS", len(defined))
     macro("NFGCLOSER", sum(1 for record in defined
                            if record["practical_vs_full_cost_rel"] < record["fixed_vs_full_cost_rel"]))
+    # The same two counts with the exact route's certified flow wherever the record holds one. The
+    # practical route's flow is a candidate, and on a relaxed cell it differs from the certified
+    # mixture, so the counts are also stated on the certified flows, with the number of cells on which a
+    # certified flow was available.
+    def certified(record, reference):
+        value = record.get(f"exact_vs_{reference}_cost_rel")
+        if record.get("exact_available") and value is not None:
+            return value, True
+        return record.get(f"practical_vs_{reference}_cost_rel"), False
+
+    for reference, rows_, fixed_key, name in (("ue", both, "fixed_vs_ue_cost_rel", "UE"),
+                                              ("full", defined, "fixed_vs_full_cost_rel", "FG")):
+        pairs = [(certified(record, reference), record[fixed_key]) for record in rows_]
+        macro(f"N{name}CERTCELLS", len(pairs))
+        macro(f"N{name}CERTFLOWS", sum(1 for (_, used), _fixed in pairs if used))
+        macro(f"N{name}CERTCLOSER", sum(1 for (value, _), fixed in pairs
+                                        if value is not None and value < fixed))
+        # The certified equilibrium alone, over the cells where the exact route certifies one.
+        exact = [(record[f"exact_vs_{reference}_cost_rel"], record[fixed_key]) for record in rows_
+                 if record.get("exact_available")
+                 and record.get(f"exact_vs_{reference}_cost_rel") is not None]
+        macro(f"N{name}EXACTCELLS", len(exact))
+        macro(f"N{name}EXACTCLOSER", sum(1 for value, fixed in exact if value < fixed))
     paired = [record for record in defined if record.get("pathbased_vs_full_cost_rel") is not None
               and not stopped_short(record, "pathbased")]
     macro("NFGPATHCELLS", len(paired))
@@ -1193,7 +827,7 @@ def headlines():
     if large:
         macro("PRACTMINCHILO", _bare(min(record["practical_seconds"] for record in large) / 60.0, 1))
         macro("PRACTMINCHIHI", _bare(max(record["practical_seconds"] for record in large) / 60.0, 1))
-    # The local-slope test of the practical route's own flow (Theorem G), and what it costs. The
+    # The local-slope test of the practical route's own flow (the exactness theorem), and what it costs. The
     # route's time excludes it, so the timing caption quotes it separately.
     tested = [record for record in cells.values() if record.get("practical_exact_certified") is not None]
     macro("NPRACTTESTED", len(tested))
@@ -1211,15 +845,28 @@ def headlines():
     macro("NEXACTCERTIFIED", sum(1 for record in certificates.values() if record.get("certified")))
     macro("NEXACTUNRESOLVED", sum(1 for record in certificates.values() if record.get("unresolved")))
     macro("NEXACTNOTCERT", sum(1 for kind in kinds if kind == "not certified"))
-    # The time of the round that returned the certificate, which understates a cell that resumed from
-    # saved state. The rounds of each cell are read from the job logs before the number is quoted.
-    strict = [record for record in certificates.values()
-              if record.get("kind") == "strict" and record.get("certified")
-              and record.get("seconds") is not None]
+    # The conservation diagnostic of Section S6.9 over every certified cell: the
+    # largest absolute node imbalance, in the units of the demand, and the largest l1 imbalance as a
+    # share of the total demand. A certified row without the fields leaves both unstated, since a
+    # largest value over some of the cells is not the value over all of them.
+    certified = [record for record in certificates.values() if record.get("certified")]
+    held = [record for record in certified if record.get("conservation_max") is not None
+            and record.get("conservation_relative") is not None]
+    if certified and len(held) == len(certified):
+        macro("CONSMAXHI", sci(max(record["conservation_max"] for record in held), 1).strip("$"))
+        macro("CONSRELHI", sci(max(record["conservation_relative"] for record in held), 1).strip("$"))
+    elif certified:
+        print(f"% conservation: {len(certified) - len(held)} certified row(s) without the diagnostic, "
+              "so neither largest value is emitted")
+    # The time of the round that returned the certificate.
+    timings = latest_tau(load("exact_timing"))
+    strict = [(record, exact_time(record, timings)) for record in certificates.values()
+              if record.get("kind") == "strict" and record.get("certified")]
+    strict = [(record, seconds) for record, seconds in strict if seconds is not None]
     if strict:
-        macro("EXACTSTRICTSECMAX", _bare(max(record["seconds"] for record in strict), 1))
-    small = [record["seconds"] for record in strict if record["network"] != "Chicago-Sketch"]
-    large = [record["seconds"] for record in strict if record["network"] == "Chicago-Sketch"]
+        macro("EXACTSTRICTSECMAX", _bare(max(seconds for _, seconds in strict), 1))
+    small = [seconds for record, seconds in strict if record["network"] != "Chicago-Sketch"]
+    large = [seconds for record, seconds in strict if record["network"] == "Chicago-Sketch"]
     if small:
         macro("EXACTSTRICTSECSMALLMAX", _bare(max(small), 1))
     if large:
@@ -1241,7 +888,25 @@ def witness_margins():
             print(f"% witness mu={value:g}: {record['n_fixed_points']} self-consistent support(s), "
                   f"so the margin is not the hypothesis of the theorem there")
             continue
+        proved = certified_witness().get(value)
+        if proved is not None and proved["n_rejected"] == proved["n_candidates"]:
+            # Every candidate rejected with a certificate: the margin is the certified one, a lower end.
+            macro(name, _bare(proved["smallest_certified_margin"], 3))
+            continue
+        if proved is not None:
+            print(f"% witness mu={value:g}: {proved['n_rejected']} of {proved['n_candidates']} candidates "
+                  f"rejected with a certificate, so the margin is the double-precision one")
         macro(name, _bare(record["smallest_violation_margin"], 3))
+    # The certified enumeration at the dispersions where no candidate reproduces itself. Its digits are
+    # a declaration.
+    macro("WITNESSDIGITS", WITNESS_DIGITS)
+    proved = [certified_witness().get(value) for value in (0.5, 1.0, 2.0)]
+    if all(record is not None for record in proved):
+        macro("WITNESSCANDIDATES", proved[0]["n_candidates"])
+        macro("NWITNESSCERTIFIED", sum(record["n_rejected"] for record in proved))
+        macro("NWITNESSCHECKED", sum(record["n_candidates"] for record in proved))
+        bound = max(record["largest_gap_bound"] for record in proved)
+        macro("WITNESSBOUNDHI", sci(bound, 0).strip("$") if bound else "0")
 
 
 def scale_table():
@@ -1283,21 +948,26 @@ def scale_table():
 #: side of it, so a bare comparison would be decided by the last digits of two solves.
 TRACE_BELOW_MARGIN = 1e-6
 
-#: The thresholds of the trace's sentences, fixed before the run (PLAN section 2.6, R8). A stage is
-#: near the settled gap when it is within this fraction of it. The figure stays in the main text only
-#: if some stage up to this many iterations is within this factor of the settled gap.
+#: A stage is near the settled gap when it is within this fraction of it.
 TRACE_NEAR = 0.2
-TRACE_MAIN_TEXT_ITERATIONS = 1000
-TRACE_MAIN_TEXT_FACTOR = 2.0
 
 #: The two states of the endogenous support a trace table holds, in the words of the figure's legend.
 TRACE_STOPPED = "endogenous support (ours), loop stopped at this count"
 TRACE_RETURNED = "endogenous support (ours), loop run to its own stop test"
 
-#: The macro prefix of a traced cell other than the scale cell (added 2026-11-18, PLAN 2.6, R8b). Such a
-#: cell has no scale row: its settled state is the trace's own last stage, where the loop stopped by its
-#: own test. The scale cell keeps the unprefixed names and is read against the scale row as before.
+#: The macro prefix of a traced cell other than the scale cell. Such a cell has no scale row: its
+#: settled state is the trace's own last stage, where the loop stopped by its own test. The scale cell
+#: keeps the unprefixed names and is read against the scale row.
 TRACE_MACRO_PREFIX = {"Chicago-Sketch": "CHI"}
+
+#: The columns of a trace table. The last is left out for a cell whose distances were not recorded.
+TRACE_COLUMNS = ["iterations", "loop (s)", "solve (s)", "to this flow (s)", "relative gap to UE (\\%)",
+                 "total cost over UE (\\%)", "flow distance to the returned flow"]
+
+#: The supplement's trace tables, one per traced cell: the scale cell's under
+#: ``trace`` and each other traced cell's under its macro prefix.
+TRACE_TABLES = {"trace": SCALE_CELLS[0][0],
+                **{f"trace_{prefix.lower()}": name for name, prefix in TRACE_MACRO_PREFIX.items()}}
 
 
 def _grouped(count) -> str:
@@ -1306,51 +976,62 @@ def _grouped(count) -> str:
 
 
 def _wall(seconds) -> str:
-    """A wall time for a table cell: one decimal below a hundred seconds, whole seconds above."""
-    return "n.r." if seconds is None else (f"${seconds:.1f}$" if seconds < 100.0
-                                           else f"${_grouped(round(seconds))}$")
+    """A wall time for a table cell: two significant figures below a second, one decimal below a
+    hundred seconds, whole seconds above. A warm free-flow solve takes a few hundredths of a second, which
+    one decimal would print as zero."""
+    if seconds is None:
+        return "n.r."
+    if seconds < 1.0:
+        return f"${seconds:#.2g}$" if seconds >= 1e-3 else ("$0$" if seconds == 0 else sci(seconds, 1))
+    return f"${seconds:.1f}$" if seconds < 100.0 else f"${_grouped(round(seconds))}$"
 
 
-def trace_table():
-    """The trace of the scale cell: the support the loop holds at each declared count, against the anchor.
+def trace_table(network=None):
+    """The trace of a traced cell: the support the loop holds at each declared count, against the anchor.
 
     One row for the fixed support, one per stage, and one for the flow the practical route returns,
     which is the scale exhibit's row and is read from its sink. The seconds of a stage are the loop's
-    from its first iteration plus that stage's own fixed-support solve, the time at which its flow is
-    in hand. The macros name the first stage below the fixed support's gap, the first within a fifth of
-    the settled gap, and the range of the gap from there to the last stage.
+    from its first iteration plus that stage's own fixed-support solve, the time of a run whose loop is
+    stopped at that count. The macros name the first stage below the fixed support's gap, the first
+    within a fifth of the settled gap, and the range of the gap from there to the last stage.
 
-    Each of the three states is named once, on a line across the table, with its rows under it. A
-    name repeated on every one of sixteen stages made the first column the widest and the table,
-    scaled to the page, too small to read.
+    With ``network``, the cells of that network alone, so that each traced cell is a table of its own.
+    Without it, every traced cell. Each cell's body opens with its own header. A cell whose stages carry
+    no distance to the returned flow prints no distance column, and the network is named on a line of its
+    own only where more than one cell is printed.
+
+    Each of the three states is named once, on a line across the table, with its rows under it.
 
     The settled flow's digest in the trace row is held against the one in the scale row, and the fixed
     support's gap against the scale row's. A mismatch is printed and no macro is emitted for the cell:
     the two rows would then describe different instances.
     """
-    traces = latest_tau(load("scale_trace"))
+    traces = traced_rows(load("scale_trace"), load("budget_trace"))
     scales = latest_tau(load("scale"))
-    columns = ["iterations", "loop (s)", "solve (s)", "to this flow (s)", "relative gap to UE (\\%)",
-               "total cost over UE (\\%)", "flow distance to the returned flow"]
-    print(row(columns))
-    print(RULE)
-
-    def state(name: str) -> str:
-        return f"\\multicolumn{{{len(columns)}}}{{l}}{{{name}}} \\\\"
-    for position, (cell, record) in enumerate(sorted(traces.items())):
+    cells = sorted((cell, record) for cell, record in traces.items()
+                   if network is None or cell[0] == network)
+    for cell, record in cells:
         stages = trace_stages(record)
         settled = scales.get(cell)
         if settled is not None and settled.get("unresolved"):
             settled = None
-        # Each traced cell opens with its network, so that two cells in one table cannot be confused.
-        if position:
-            print(RULE)
-        print(state(f"{display(cell[0])} at $\\tau={cell[1]:g}$"))
+        distance = any(stage.get("vs_settled_flow_rel") is not None for stage in stages)
+        columns = TRACE_COLUMNS if distance else TRACE_COLUMNS[:-1]
+
+        def state(name: str, width: int = len(columns)) -> str:
+            return f"\\multicolumn{{{width}}}{{l}}{{{name}}} \\\\"
+
+        def line(values: list, far: str, distance: bool = distance) -> str:
+            return row(values + [far] if distance else values)
+        print(row(columns))
+        print(RULE)
+        if len(cells) > 1:
+            print(state(f"{display(cell[0])} at $\\tau={cell[1]:g}$"))
         # No iteration count for the fixed support: the column counts iterations of support
         # identification, and that model has none.
         print(state(ARM_NAME["fixed"]))
-        print(row(["", "", "", _wall(record.get("fixed_seconds")), num(100 * record["fixed_gap_to_ue"]),
-                   num(100 * record["fixed_total_cost_over_ue"]), ""]))
+        print(line(["", "", "", _wall(record.get("fixed_seconds")), num(100 * record["fixed_gap_to_ue"]),
+                    num(100 * record["fixed_total_cost_over_ue"])], ""))
         named = None
         for stage in stages:
             name = TRACE_STOPPED if stage["stop"] == "iteration limit" else TRACE_RETURNED
@@ -1359,17 +1040,17 @@ def trace_table():
                 print(state(name))
                 named = name
             marks = "" if stage["polish_converged"] and stage["conserves"] else STOPPED_SHORT
-            print(row([_grouped(stage["iterations"]) + marks, _wall(stage["loop_seconds"]),
-                       _wall(stage["polish_seconds"]), _wall(stage["seconds"]),
-                       num(100 * stage["gap_to_ue"]), num(100 * stage["total_cost_over_ue"]),
-                       _cell(stage.get("vs_settled_flow_rel"), missing="n.r.")]))
+            print(line([_grouped(stage["iterations"]) + marks, _wall(stage["loop_seconds"]),
+                        _wall(stage["polish_seconds"]), _wall(stage["seconds"]),
+                        num(100 * stage["gap_to_ue"]), num(100 * stage["total_cost_over_ue"])],
+                       _cell(stage.get("vs_settled_flow_rel"), missing="n.r.")))
         if settled is not None and not record.get("loop_stopped_by_its_own_test"):
             # Where the trace itself ran to the loop's own stop, its last stage is this row already.
             print(RULE)
             print(state(TRACE_RETURNED))
-            print(row([_grouped(settled["practical_iterations"]), "", "",
-                       _wall(settled["practical_seconds"]), num(100 * settled["practical_gap_to_ue"]),
-                       num(100 * settled["practical_total_cost_over_ue"]), "$0$"]))
+            print(line([_grouped(settled["practical_iterations"]), "", "",
+                        _wall(settled["practical_seconds"]), num(100 * settled["practical_gap_to_ue"]),
+                        num(100 * settled["practical_total_cost_over_ue"])], "$0$"))
 
         where = f"{display(cell[0])} tau={cell[1]:g}"
         failed = [stage["iterations"] for stage in stages
@@ -1404,13 +1085,8 @@ def trace_table():
                       if stage["gap_to_ue"] < fixed_gap * (1.0 - TRACE_BELOW_MARGIN)), None)
         near = next((index for index, stage in enumerate(stages)
                      if abs(stage["gap_to_ue"] - settled_gap) <= TRACE_NEAR * settled_gap), None)
-        in_main_text = any(stage["iterations"] <= TRACE_MAIN_TEXT_ITERATIONS
-                           and stage["gap_to_ue"] <= TRACE_MAIN_TEXT_FACTOR * settled_gap
-                           for stage in stages)
-        print(f"% {where}: a stage up to {TRACE_MAIN_TEXT_ITERATIONS} iterations within a factor of "
-              f"{TRACE_MAIN_TEXT_FACTOR:g} of the settled gap: {'yes' if in_main_text else 'NO'}")
 
-        def put(key, value):
+        def put(key, value, prefix=prefix):
             macro(f"TRACE{prefix}{key}", value)
         if not prefix:
             macro("NTRACESTAGES", len(stages))
@@ -1434,14 +1110,44 @@ def trace_table():
             put("LATERHI", _bare(100 * max(later), 2))
 
 
-def _verdict(record) -> str:
+def exact_time(record, timings):
+    """The exact route's time on a cell, timed after the kernels are compiled.
+
+    Where the timing run holds the cell with the same verdict, its time, else the tau-keyed sweep's own.
+    Either is the time of the round that returned the verdict. The sweep's own time is used above ten
+    minutes, where the compilation is under two thousandths of it, and on Chicago-Sketch, whose sweep
+    compiles first. A timing row whose verdict differs is not used.
+    """
+    if record is None:
+        return None
+    timed = timings.get((record["network"], float(record["tau"])))
+    if (timed is not None and timed.get("kernels_warmed") and timed.get("seconds") is not None
+            and timed.get("certified") == record.get("certified")
+            and timed.get("kind") == record.get("kind")):
+        return timed["seconds"]
+    return record.get("seconds")
+
+
+def free_flow_time(network, tau, traces):
+    """The free-flow support's solve time on a cell, after the kernels are compiled.
+
+    The budget trace is the exhibit that times it so, and its rows say whether they did. ``None`` where
+    it holds no such row.
+    """
+    record = traces.get((network, float(tau)))
+    if record is None or record.get("kernels_warmed") is not True:
+        return None
+    return record.get("fixed_seconds")
+
+
+def _verdict(record, seconds=None) -> str:
     """One exact-route cell: S strict, R[n] relaxed over n contested pairs, U unresolved within the
-    budget, N run to the end without a certificate, with the time of the round that returned it."""
+    budget, N run to the end without a certificate, with the time of the round that returned it
+    (``exact_time``)."""
     if record.get("unresolved"):
         return "U"
     if not record.get("certified"):
         return "N"
-    seconds = record.get("seconds")
     when = "" if seconds is None else (f", {seconds / 3600:.1f}\\,h" if seconds >= 3600
                                        else f", {seconds:.0f}\\,s" if seconds >= 10
                                        else f", {seconds:.1f}\\,s")
@@ -1457,6 +1163,7 @@ def exact_cells():
     An unresolved cell is named in a note with the stage it reached, which the row records.
     """
     cells = latest_tau(load("certificate_tau"))
+    timings = latest_tau(load("exact_timing"))
     print(row(["network"] + _tau_columns()))
     print(RULE)
     stages = []
@@ -1464,7 +1171,7 @@ def exact_cells():
         texts = []
         for tau in TAU_GRID:
             record = cells.get((network, float(tau)))
-            texts.append("n.r." if record is None else _verdict(record))
+            texts.append("n.r." if record is None else _verdict(record, exact_time(record, timings)))
             if record is not None and record.get("unresolved"):
                 stages.append(f"{display(network)} tau={tau:g}: {record.get('stopped_on')}")
         print(row([display(network)] + texts))
@@ -1499,16 +1206,287 @@ def pathset():
                        _cell(record.get("practical_vs_ue_cost_rel"))]))
 
 
-TABLES = dict(corpus=corpus, solved=solved, edsp=edsp, rho=rho, rho_examples=rho_examples,
-              comparison=comparison, accuracy=accuracy, witness=witness, ties_a=ties_a, ties_b=ties_b,
-              timing=timing,
-              certification=certification, walk=walk, face=face, uniqueness=uniqueness,
+# ---------------------------------------------------------------------------------------------------
+# What each route returns, accuracy at a budget, column generation and the restricted equilibrium
+# ---------------------------------------------------------------------------------------------------
+
+
+def _span_text(values, wall: bool = True) -> str:
+    """The smallest and largest of some wall times, as one table cell."""
+    values = [value for value in values if value is not None]
+    if not values:
+        return "n.r."
+    low, high = min(values), max(values)
+    text = _wall if wall else (lambda v: num(v, 2))
+    return text(low) if high - low < 1e-9 else f"{text(low)} to {text(high)}"
+
+
+def outcome_table():
+    """What each route returns on each network, and at what cost.
+
+    One row per network: its cells, the cells on which the practical route returned a flow, those on
+    which the exactness test certified that flow as an exact strict equilibrium, the exact route's
+    strict and relaxed certificates, the cells without a certificate, and the wall times of the
+    free-flow support, the practical route and the exact route over the network's cells. Every time is
+    taken after the kernels are compiled: the free-flow support's from the budget trace, the practical
+    route's from the consistency task, where it is the second solve, and the exact route's by
+    ``exact_time``, the time of the round that returned its verdict. The totals are macros.
+    """
+    cells = latest_tau(load("consistency"))
+    certificates = latest_tau(load("certificate_tau"))
+    timings = latest_tau(load("exact_timing"))
+    traces = latest_tau(load("budget_trace"))
+    print(row(["network", "cells", "practical flow", "exactness test", "strict", "relaxed",
+               "no certificate", f"{ARM_NAME['fixed']} (s)", "practical route (s)", "exact route (s)"]))
+    print(RULE)
+    totals = dict(cells=0, practical=0, exactness=0, strict=0, relaxed=0, uncertified=0, unresolved=0)
+    for network in CERTIFICATE_TIER:
+        mine = [cells[key] for key in ((network, float(tau)) for tau in TAU_GRID) if key in cells]
+        verdicts = [certificates[key] for key in ((network, float(tau)) for tau in TAU_GRID)
+                    if key in certificates]
+        practical = [record for record in mine if record.get("practical_seconds") is not None]
+        exactness = [record for record in mine if record.get("practical_exact_certified")]
+        strict = [record for record in verdicts
+                  if record.get("certified") and record.get("kind") == "strict"]
+        relaxed = [record for record in verdicts
+                   if record.get("certified") and record.get("kind") == "relaxed"]
+        unresolved = [record for record in verdicts if record.get("unresolved")]
+        uncertified = len(TAU_GRID) - len(strict) - len(relaxed)
+        for key, value in (("cells", len(TAU_GRID)), ("practical", len(practical)),
+                           ("exactness", len(exactness)), ("strict", len(strict)),
+                           ("relaxed", len(relaxed)), ("uncertified", uncertified),
+                           ("unresolved", len(unresolved))):
+            totals[key] += value
+        print(row([display(network), str(len(TAU_GRID)), str(len(practical)), str(len(exactness)),
+                   str(len(strict)), str(len(relaxed)), str(uncertified),
+                   _span_text([free_flow_time(network, tau, traces) for tau in TAU_GRID]),
+                   _span_text([record.get("practical_seconds") for record in practical]),
+                   _span_text([exact_time(record, timings) for record in strict + relaxed])]))
+    for key, value in totals.items():
+        macro(f"NOUTCOME{key.upper()}", value)
+    if totals["uncertified"] != totals["unresolved"]:
+        print(f"% {totals['uncertified'] - totals['unresolved']} cell(s) carry a verdict that is not a "
+              f"certificate, not a lack of one within the budget")
+
+
+def budget_answer(record: dict, multiple: float):
+    """The budget rule on one row of the budget trace: the distance to the deterministic equilibrium
+    of the flow in hand at ``multiple`` times the free-flow solve time, and the stage that gave it.
+
+    The flow in hand is the last stage whose loop time plus its own polish time fits the budget. Before
+    any stage fits, it is the free-flow support's equilibrium, the stage index is ``None``, and the
+    distance is the free-flow support's.
+    """
+    budget = multiple * float(record["fixed_seconds"])
+    stages = trace_stages(record)
+    fitting = [index for index, stage in enumerate(stages)
+               if stage["loop_seconds"] + stage["polish_seconds"] <= budget]
+    if not fitting:
+        return record.get("fixed_vs_ue_cost_rel"), None
+    last = fitting[-1]
+    return stages[last].get("vs_ue_cost_rel"), last
+
+
+def plateau_answer(record: dict, ratio: float = PLATEAU_RATIO) -> dict:
+    """The plateau rule on one row of the budget trace.
+
+    After each stage the relative gap of its flow is read, which needs no deterministic equilibrium.
+    The rule stops at the first stage whose gap is more than ``ratio`` of the previous stage's, or at
+    the last stage when none is, and keeps the stage of smallest gap among those solved. Its time is the
+    loop time to the stop plus every polish up to it, since the rule needs each of those gaps.
+    """
+    stages = trace_stages(record)
+    stop = len(stages) - 1
+    for index in range(1, len(stages)):
+        if stages[index]["gap_to_ue"] > ratio * stages[index - 1]["gap_to_ue"]:
+            stop = index
+            break
+    kept = min(range(stop + 1), key=lambda index: stages[index]["gap_to_ue"])
+    seconds = stages[stop]["loop_seconds"] + sum(stage["polish_seconds"] for stage in stages[:stop + 1])
+    return dict(stop=stop, kept=kept, seconds=seconds, iterations=stages[stop]["iterations"],
+                distance=stages[kept].get("vs_ue_cost_rel"), gap=stages[kept]["gap_to_ue"],
+                route_distance=stages[-1].get("vs_ue_cost_rel"),
+                route_is_last=bool(record.get("loop_stopped_by_its_own_test")))
+
+
+def budget_table():
+    """Accuracy at a budget, network by network.
+
+    For each network, on how many of its cells the flow in hand at each budget multiple is closer to
+    the deterministic equilibrium than the free-flow support's equilibrium, and the plateau rule's
+    count of the same, its median time as a multiple of the free-flow solve time, and its largest
+    distance as a multiple of the practical route's. The macros carry the counts over the design, over
+    the sharp cells and over the soft cells, with their denominators.
+    """
+    # A budget is a multiple of the free-flow solve's time, so a row whose free-flow solve carried the
+    # compilation of the kernels is not read.
+    every = latest_tau(load("budget_trace"))
+    rows_ = {key: record for key, record in every.items() if record.get("kernels_warmed") is True}
+    if len(rows_) < len(every):
+        print(f"% {len(every) - len(rows_)} cell(s) whose latest row timed the free-flow solve before the "
+              f"kernels were compiled, not read")
+    print(row(["network"] + [f"{m:g} times" for m in BUDGET_MULTIPLES]
+              + ["plateau rule", "plateau time", "plateau distance"]))
+    print(RULE)
+    closer = {m: 0 for m in BUDGET_MULTIPLES}
+    sharp_cells = sharp_two = plateau_closer = plateau_within_ten = plateau_near = counted = 0
+    time_ratios = []
+    # The distance at twice the free-flow time over the free-flow support's, on the sharp cells
+    # (tau >= 20) and on the soft cells (tau <= 5).
+    shares = {"SHARP": [], "LOW": []}
+    for network in CERTIFICATE_TIER:
+        mine = [rows_[key] for key in ((network, float(tau)) for tau in TAU_GRID) if key in rows_]
+        if not mine:
+            continue
+        cells_ = []
+        for m in BUDGET_MULTIPLES:
+            count = 0
+            for record in mine:
+                value, _ = budget_answer(record, m)
+                if value is not None and value < record["fixed_vs_ue_cost_rel"]:
+                    count += 1
+                    closer[m] += 1
+                    if m == 2.0 and float(record["tau"]) >= 20.0:
+                        sharp_two += 1
+                if m == 2.0 and value is not None and record["fixed_vs_ue_cost_rel"]:
+                    group = ("SHARP" if float(record["tau"]) >= 20.0
+                             else "LOW" if float(record["tau"]) <= 5.0 else None)
+                    if group:
+                        shares[group].append(value / record["fixed_vs_ue_cost_rel"])
+            cells_.append(f"{count} of {len(mine)}")
+        ratios, worst, wins = [], [], 0
+        for record in mine:
+            if float(record["tau"]) >= 20.0:
+                sharp_cells += 1
+            answer = plateau_answer(record)
+            ratio_t = answer["seconds"] / float(record["fixed_seconds"])
+            ratios.append(ratio_t)
+            time_ratios.append(ratio_t)
+            counted += 1
+            if answer["distance"] is not None and answer["distance"] < record["fixed_vs_ue_cost_rel"]:
+                wins += 1
+                plateau_closer += 1
+            if ratio_t <= 10.0:
+                plateau_within_ten += 1
+            if answer["route_is_last"] and answer["route_distance"]:
+                excess = answer["distance"] / answer["route_distance"]
+                worst.append(excess)
+                if excess <= 2.0:
+                    plateau_near += 1
+        print(row([display(network)] + cells_
+                  + [f"{wins} of {len(mine)}", num(statistics.median(ratios), 2),
+                     num(max(worst), 2) if worst else "n.r."]))
+    names = {1.0: "ONE", 2.0: "TWO", 5.0: "FIVE", 10.0: "TEN"}
+    macro("NBUDGETCELLS", counted)
+    for m, value in closer.items():
+        macro(f"NBUDGETCLOSER{names[m]}", value)
+    macro("NBUDGETSHARPCELLS", sharp_cells)
+    macro("NBUDGETSHARPCLOSERTWO", sharp_two)
+    for group, values in shares.items():
+        if values:
+            macro(f"BUDGETTWO{group}MED", _bare(statistics.median(values), 2))
+    macro("NPLATEAUCLOSER", plateau_closer)
+    macro("NPLATEAUWITHINTEN", plateau_within_ten)
+    macro("NPLATEAUNEAR", plateau_near)
+    if time_ratios:
+        macro("PLATEAUTIMEMED", _bare(statistics.median(time_ratios), 2))
+
+
+def pathbased_cg_counts():
+    """Column generation against the endogenous support.
+
+    The endogenous support's distances are the consistency comparison's. The column-generated arm's
+    are measured in its own task against a full-graph equilibrium solved there from its flow, so a cell
+    enters the full-graph count when both solves reached their tolerance and neither arm stopped short.
+    The counts are taken over the cells where both distances were measured, each with its denominator.
+    """
+    consistency = latest_tau(load("consistency"))
+    generated = latest_tau(load("pathbased_cg"))
+    both_full, both_ue, seconds_chi, rounds, per_pair, over_fixed = [], [], [], [], [], []
+    for key, record in generated.items():
+        mine = consistency.get(key) or {}
+        if record.get("cg_status") in STOPPED_SHORT_STATUSES:
+            continue
+        rounds.append(record.get("cg_rounds") or 0)
+        if record.get("cg_n_paths") and record.get("demanded_pairs"):
+            per_pair.append(record["cg_n_paths"] / record["demanded_pairs"])
+        if record.get("cg_vs_ue_cost_rel") is not None and mine.get("fixed_vs_ue_cost_rel") is not None:
+            over_fixed.append(record["cg_vs_ue_cost_rel"] < mine["fixed_vs_ue_cost_rel"])
+        if record.get("network") == "Chicago-Sketch" and record.get("cg_seconds") is not None:
+            seconds_chi.append(record["cg_seconds"])
+        if (record.get("full_status") == "converged" and mine.get("full_status") == "converged"
+                and record.get("cg_vs_full_cost_rel") is not None
+                and mine.get("practical_vs_full_cost_rel") is not None):
+            both_full.append((mine["practical_vs_full_cost_rel"], record["cg_vs_full_cost_rel"]))
+        if record.get("cg_vs_ue_cost_rel") is not None and mine.get("practical_vs_ue_cost_rel") is not None:
+            both_ue.append((mine["practical_vs_ue_cost_rel"], record["cg_vs_ue_cost_rel"]))
+    macro("NFGCGCELLS", len(both_full))
+    macro("NFGCGCLOSER", sum(1 for ours, cg in both_full if ours < cg))
+    macro("NFGCGBEHIND", sum(1 for ours, cg in both_full if cg < ours))
+    macro("NUECGCELLS", len(both_ue))
+    macro("NUECGCLOSER", sum(1 for ours, cg in both_ue if ours < cg))
+    macro("NUECGBEHIND", sum(1 for ours, cg in both_ue if cg < ours))
+    macro("NCGSHORT", sum(1 for record in generated.values()
+                          if record.get("cg_status") in STOPPED_SHORT_STATUSES))
+    if rounds:
+        macro("CGROUNDSMAX", max(rounds))
+    # The route sets' size, paths per demanded pair over each cell, and the arm against the free-flow
+    # support, which it beats where its sets gather the routes congestion brings into use.
+    if per_pair:
+        macro("CGPATHSLO", _bare(min(per_pair), 2))
+        macro("CGPATHSHI", _bare(max(per_pair), 2))
+    macro("NUECGOVERFIXEDCELLS", len(over_fixed))
+    macro("NUECGOVERFIXED", sum(over_fixed))
+    if seconds_chi:
+        macro("CGMINCHILO", _bare(min(seconds_chi) / 60.0, 1))
+        macro("CGMINCHIHI", _bare(max(seconds_chi) / 60.0, 1))
+
+
+def restricted_table():
+    """The user equilibrium restricted to the free-flow support, network by network.
+
+    Its relative gap at its own cost, against the shortest paths of the destination graphs, is positive
+    exactly when no user-equilibrium flow is feasible on the free-flow support. A gap is read as
+    positive when it is more than ten times the gap the restricted solve reached within the support.
+    The macros count the networks of the tier on which it is.
+    """
+    rows_ = latest_tau(load("restricted_ue"))
+    print(row(["network", "restricted solve gap", "relative gap", "total cost over the user equilibrium"]))
+    print(RULE)
+    positive, measured, gaps = 0, 0, []
+    for network in CERTIFICATE_TIER + tuple(name for name, _ in SCALE_CELLS):
+        record = rows_.get((network, float(TAU_GRID[-1])))
+        if record is None:
+            continue
+        own, gap = record.get("restricted_relative_gap"), record.get("restricted_gap_to_ue")
+        print(row([display(network), num(own, 1), num(gap, 2),
+                   num(record.get("restricted_total_over_ue"), 2)]))
+        if network in CERTIFICATE_TIER and own is not None and gap is not None:
+            measured += 1
+            gaps.append(gap)
+            if record.get("restricted_converged") and gap > 10.0 * own:
+                positive += 1
+    macro("NRESTRICTEDNETS", measured)
+    macro("NRESTRICTEDPOS", positive)
+    if gaps:
+        macro("RESTRICTEDGAPLO", _bare(min(gaps) * 100.0, 2))
+        macro("RESTRICTEDGAPHI", _bare(max(gaps) * 100.0, 2))
+    scale = [rows_.get((name, float(TAU_GRID[-1]))) for name, _ in SCALE_CELLS]
+    scale = [record for record in scale if record is not None]
+    if scale and scale[0].get("restricted_gap_to_ue") is not None:
+        macro("SCALERESTRICTEDGAP", _bare(scale[0]["restricted_gap_to_ue"] * 100.0, 2))
+
+
+
+TABLES = dict(witness=witness, uniqueness=uniqueness,
               screen=screen_table, dichotomy=dichotomy, anchor=anchor, timing_arms=timing_arms,
               gap_certificate=gap_certificate, rates=rates, regimes=regime_table,
               inventory=inventory_table, headlines=headlines, tier=tier_table,
               witness_margins=witness_margins, scale=scale_table, berlin=berlin_ties,
-              exact_cells=exact_cells, pathset=pathset, trace=trace_table, cost=cost_table,
-              regimes_main=regimes_main)
+              exact_cells=exact_cells, pathset=pathset,
+              regimes_main=regimes_main, outcome=outcome_table, budget=budget_table,
+              pathbased_cg=pathbased_cg_counts, restricted=restricted_table)
+TABLES.update({name: functools.partial(trace_table, network) for name, network in TRACE_TABLES.items()})
 
 
 def main(argv=None):

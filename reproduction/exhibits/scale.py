@@ -4,12 +4,11 @@ One cell, Berlin-Center at the sharp end of the grid (`config.SCALE_CELLS`), rea
 convention for its zero-cost through links (`config.ZERO_COST_THROUGH_LINK_COST`). Two arms on the same
 node: the fixed free-flow support of common practice, and the practical endogenous route, support
 identification plus one polish. Both are measured against the deterministic equilibrium of the same
-instance, which the endogenous support approaches as the sharpness grows (proof14, Theorem C) and the
-fixed support does not wherever that equilibrium uses a link the free-flow support excludes (Theorem D).
+instance, which the endogenous support approaches as the sharpness grows and the fixed support misses
+wherever that equilibrium uses a link the free-flow support excludes.
 
-It measures whether support identification settles at a size where the exact route did not, and how
-far each arm's flow is from the anchor. No certificate is claimed: the record carries the strict
-certificate's verdict and the tie counts at the returned cost, whatever they are.
+It measures support identification at this size, and how far each arm's flow is from the anchor. The
+record carries the strict certificate's verdict and the tie counts at the returned cost.
 """
 from __future__ import annotations
 
@@ -34,7 +33,7 @@ from endogenous_sue.shortestpath import potentials
 from endogenous_sue.subnetwork import exclusion_margin, isolation_margin
 from reproduction.exhibits.comparator import flow_distances
 from reproduction.exhibits.deterministic import cached_ue
-from reproduction.exhibits.records import RESULTS, Exhibit
+from reproduction.exhibits.records import RESULTS, Exhibit, warm_kernels
 from reproduction.exhibits.regimes import ties_at_flow
 
 FLOWS = RESULTS / "flows"
@@ -86,8 +85,11 @@ def main(argv=None):
         demanded_pairs = int((od > 0.0).sum())
         print(f"\n{name}  cbar={exhibit.sharpness(name):.4g} pairs={demanded_pairs} zero-cost through "
               f"links given cost {ZERO_COST_THROUGH_LINK_COST:g}: {changed}", flush=True)
+        pending = exhibit.dispersions_for(name)
+        warmed = bool(pending) and warm_kernels(net, od, pending[0], exhibit.settings,
+                                                deadline=exhibit.deadline)
 
-        for mu in exhibit.dispersions_for(name):
+        for mu in pending:
             if exhibit.out_of_time():
                 exhibit.to_be_continued(name, mu)
                 continue
@@ -97,7 +99,7 @@ def main(argv=None):
                           n_zones=arrays.n_zones, n_links=arrays.n_links,
                           demanded_pairs=demanded_pairs, demand=demand,
                           zero_cost_through_links=changed,
-                          zero_cost_through_link_cost=ZERO_COST_THROUGH_LINK_COST)
+                          zero_cost_through_link_cost=ZERO_COST_THROUGH_LINK_COST, kernels_warmed=warmed)
 
             # The anchor first. It keeps no state and checks no deadline, so it is solved while the
             # whole budget is still ahead, and a later round reads it from its cache.

@@ -1,13 +1,9 @@
 """The contract a solved face must satisfy, checked from the record alone.
 
-``docs/face_contract.md`` states the clauses. These exercise them against real solves rather than
-against a constructed record, because every defect the contract exists to prevent was a disagreement
-between what the solver wrote and what a consumer read, and a hand-built record has no solver side.
-
-The reconstruction here is deliberately a second implementation, written from the document rather than
-copied from ``reproduction/exhibits/certificate_sweep``. A test that reuses the consumer's own code
-cannot detect
-the consumer and the producer agreeing on the wrong thing, which is what happened three times.
+``docs/face_contract.md`` states the clauses. These exercise them against real solves rather than against
+a constructed record. The reconstruction here is a second implementation, written from the document
+rather than copied from ``reproduction/exhibits/certificate_sweep``, so that the producer and the consumer
+are checked independently.
 """
 from __future__ import annotations
 
@@ -279,9 +275,9 @@ def test_two_different_reopen_sets_do_not_share_a_checkpoint():
 
     ``solve_tied`` restores a stored walk without checking that its tie set is the one being asked for.
     A file named for the attempt alone would therefore be loaded by any first reopen of that cell,
-    including one from an earlier submission that reopened different pairs, and the resumed run would
-    solve the previous face while reporting the current one. The cleanup in ``Exhibit.clear_checkpoint``
-    still has to find them, which it does by the ``<stem>_`` rule and not by a bare prefix.
+    including one from an earlier run that reopened different pairs. The cleanup in
+    ``Exhibit.clear_checkpoint`` still has to find them, which it does by the ``<stem>_`` rule and not by
+    a bare prefix.
     """
     from hashlib import blake2b
 

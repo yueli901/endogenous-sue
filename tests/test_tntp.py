@@ -40,10 +40,8 @@ def test_a_network_and_trips_pair_declaring_different_zone_counts_is_refused():
     """The two files each declare a zone count and they must agree.
 
     Where they do not, the trips file's ids do not index the network file's centroids. A demand matrix
-    narrower than the zone set makes ``od[:, d]`` raise for the zones past its edge, which is how Munich
-    surfaced: an ``IndexError`` inside the inclusion scheme, sixteen seconds into a held-out job, after
-    the pre-flight had already described the condition in words and continued anyway. A matrix that is
-    merely mislabelled is worse, because it loads silently onto the wrong centroids.
+    narrower than the zone set makes ``od[:, d]`` raise for the zones past its edge, and one merely
+    mislabelled would load onto other centroids, so a mismatch is refused when the files are read.
     """
     import tempfile
     from pathlib import Path

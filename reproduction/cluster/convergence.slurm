@@ -1,7 +1,5 @@
 #!/bin/bash
-# The account to charge is not written here: #SBATCH directives are read before any shell runs,
-# so a variable would never expand. Export SBATCH_ACCOUNT before submitting -- sbatch reads it
-# natively -- or pass `sbatch -A <account> ...` on the command line.
+# The account to charge is read by sbatch from SBATCH_ACCOUNT, or given as `sbatch -A <account>`.
 #SBATCH -p icelake
 #SBATCH -t 12:00:00
 #SBATCH --nodes=1
@@ -15,14 +13,11 @@ set -euo pipefail
 
 # The timing exhibit, and the only one that needs a machine to itself.
 #
-# It reports wall-clock seconds for the two phases, and a second measured while sharing a node with other
-# jobs is not the quantity the table claims. The exhibit knows this and refuses above a load average of
-# 0.5, sampled twice a minute apart -- so on a shared node it would decline to run rather than report a
-# wrong number. Hence --exclusive: the whole node, nothing else on it.
+# It reports wall-clock seconds for the two phases and times only below a load average of 0.5, sampled
+# twice a minute apart, hence --exclusive.
 #
-# No time budget. Timing must not be interrupted mid-cell, so a cell either completes or is not recorded;
-# the wall kills the job, finished cells are already in the sink, and resubmitting continues with the
-# ones that are left.
+# No time budget: a cell is timed in one piece. Finished cells are in the sink, and resubmitting continues
+# with the ones that are left.
 
 cd "${ENDOGENOUS_SUE_ROOT:-$SLURM_SUBMIT_DIR}" || {
     echo "cannot enter ${ENDOGENOUS_SUE_ROOT:-$SLURM_SUBMIT_DIR}" >&2; exit 1; }
@@ -38,7 +33,7 @@ source reproduction/cluster/env.sh
 echo "  ok data $(ls "$ENDOGENOUS_SUE_DATA" | wc -l) network directories"
 python -c "import numpy, scipy; print('  ok python', numpy.__version__, scipy.__version__)" || exit 1
 python -c "import numba; print('  ok numba', numba.__version__)" \
-    || { echo "  REFUSING: without numba every time below is one to two orders out" >&2; exit 1; }
+    || { echo "  REFUSING: without numba the times would not be comparable" >&2; exit 1; }
 
 CORES=$(nproc)
 echo "host $(hostname)  exclusive node, $CORES cores  load $(cut -d' ' -f1-3 /proc/loadavg)"

@@ -95,10 +95,9 @@ class Equilibrium:
 class PolishResult:
     """The outcome of the frozen-support solve.
 
-    ``converged`` is the residual actually reaching the tolerance, and not the method having been asked
-    to try. The Krylov solve can exhaust its iterations, and the averaging fallback has no convergence
-    test of its own, so a flow returned by either can sit above tolerance; recording the method alone
-    leaves that indistinguishable from a solve that succeeded.
+    ``converged`` is the residual reaching the tolerance. The Krylov solve can exhaust its iterations,
+    and the averaging fallback has no convergence test of its own, so the residual is graded after
+    either.
     """
 
     x: np.ndarray
@@ -134,9 +133,7 @@ class PeriodicCheckpoint:
 def _resident_mb() -> float:
     """This process's high-water memory, for the progress line.
 
-    Reported beside the iteration because a loop that accumulates without bound looks exactly like a loop
-    that is working until the machine stops it, and the only difference visible from outside is this
-    number climbing.
+    Reported beside the iteration, so that growing memory shows in the progress line.
     """
     try:
         import resource
@@ -179,14 +176,11 @@ class _EnvelopeWatch:
 
     The inclusion scheme's own test asks whether one *support* recurs. The face solver never reads a
     support identity: :func:`endogenous_sue.tied.contested_pairs` consumes the per-destination
-    intersection and union of the window and nothing else. On a large cell those two questions have
-    different answers -- Chicago-Sketch at mu=1 produced 441,722 distinct supports in a million
-    iterations while its intersection and union did not move across eight thousand -- so a scheme waiting
-    on recurrence there waits forever for something the face does not need.
+    intersection and union of the window and nothing else. On a large cell the support identity can keep
+    moving while the intersection and union hold still.
 
-    Windows are complete and consecutive, and only a full one is compared. What is reported is what was
-    observed: the range held, when it last changed, and how many windows have passed since. That is an
-    empirical condition for attempting the face solve and is never a proof that the envelope stays fixed.
+    Windows are complete and consecutive, and only a full one is compared. What is reported is the range
+    held, when it last changed, and how many windows have passed since.
     """
 
     def __init__(self, window: int, required: int):
@@ -343,9 +337,7 @@ def solve_phase1(net: dict, od: np.ndarray, mu: float, settings: Settings = DEFA
             potential = updated
         if rule is SupportRule.FIXED:
             # The support is the free-flow one and is never rebuilt, so it is settled from the first
-            # iteration. Counting rebuilds would never reach the threshold and the run would stop on its
-            # iteration limit with a flow the frozen-support solve then polishes anyway; this says so
-            # instead of reporting a comparator arm as unconverged on every cell.
+            # iteration.
             settled_rebuilds += 1
             seconds["shortest_path"] += perf_counter() - mark
 
@@ -378,12 +370,9 @@ def solve_phase1(net: dict, od: np.ndarray, mu: float, settings: Settings = DEFA
             break
 
         if exact_stop and rebuild and iteration > 1 and rule is SupportRule.DAMPED:
-            # Theorem G of proof14: an exact strict equilibrium lies near x, with the support x's own
-            # cost induces, when the local-slope box condition closes. A first version took the slope at
-            # the corner of the ball holding x and its loading, which the theorem does not license (the
-            # equilibrium need not lie in that ball), and then handed phase two the dead-band support,
-            # which can differ from the certified one on links whose gap is below the band. Phase two now
-            # polishes on the support the test certified.
+            # The exactness theorem: an exact strict equilibrium lies near x, with the support x's own
+            # cost induces, when the local-slope box condition closes. Phase two polishes on the support
+            # the test certified.
             current = potentials(topo, cost)
             verdict = exactness_certificate(arrays, topo, od, mu, x, current)
             if verdict["certified"]:
@@ -477,33 +466,27 @@ def solve_inclusion(net: dict, od: np.ndarray, mu: float, settings: Settings = D
 
     The scheme stops when a whole window passes without a support it has not seen before. That is the
     criterion the window already defines, and it is reachable in finite time. The flow tolerance is kept
-    as a secondary test, but it is not the criterion: harmonic averaging converges at rate ``1 / k`` and
-    will not reach a tolerance of ``1e-9`` on a congested network, so a scheme stopping only on it stops
-    on its iteration limit, which is a budget and not an answer.
+    as a secondary test, because harmonic averaging converges at rate ``1 / k``.
 
     ``observer`` is called with ``(iteration, packed, move)`` after each support is formed, where
-    ``packed`` maps a destination to its packed mask. It exists so the loop can be instrumented from
-    outside without a second copy of it living in a diagnostic script; nothing in the scheme reads it.
+    ``packed`` maps a destination to its packed mask, so the loop can be instrumented from outside.
+    Nothing in the scheme reads it.
 
     The window holds packed supports rather than the potential tables that induced them. Every distinct
-    support ever seen is remembered by its key; what is kept for those inside the window is the masks
-    themselves, which are the only thing any consumer reads. There is no cap on how many: capping it
-    would make the scheme stop for want of memory rather than for want of an answer, and on the largest
-    cell of the certificate tier the packed window is tens of megabytes.
+    support ever seen is remembered by its key, and the masks themselves are kept for those inside the
+    window. On the largest cell of the certificate tier the packed window is tens of megabytes.
     """
     arrays = NetworkArrays.from_dict(net)
     topo = arrays.topology()
     window = settings.inclusion_window
     demanded = [d for d in range(topo.n_zones) if od[:, d].sum() > 0.0]
     # Every support ever seen, by a digest of it, so a support returning after a long absence is
-    # recognised rather than counted as new. The digest and not the support: a packed support is 139 KiB
-    # on a network with four hundred destinations, and this dictionary is never pruned, so keeping the
-    # supports themselves cost fifty-eight gigabytes at four hundred thousand iterations and killed the
-    # run. Sixteen bytes collide with probability about 1e-27 over a million supports, which is far below
-    # the floating-point noise the supports are being told apart by.
+    # recognised rather than counted as new. The digest and not the support, because this dictionary is
+    # never pruned and a packed support is 139 KiB on a network with four hundred destinations. Sixteen
+    # bytes collide with probability about 1e-27 over a million supports.
     #
     # What is held inside the window is the packed support itself, because the only consumer of the
-    # window reads masks off it. That is bounded by the window length and is a few tens of megabytes.
+    # window reads masks off it. That is bounded by the window length.
     first_seen: dict[bytes, int] = {}
     recent: dict[bytes, tuple[dict, int]] = {}
     seen_before = 0
@@ -544,7 +527,7 @@ def solve_inclusion(net: dict, od: np.ndarray, mu: float, settings: Settings = D
         x = following
 
         # Hashed as the masks are built, so the concatenation of every destination's mask is never
-        # materialised: on a large network that temporary was itself a sixth of a megabyte per iteration.
+        # materialised.
         hasher = blake2b(digest_size=16)
         packed = {}
         for d in demanded:
@@ -580,9 +563,8 @@ def solve_inclusion(net: dict, od: np.ndarray, mu: float, settings: Settings = D
                      f"{_resident_mb():.0f} MiB resident, {now - started:.0f}s elapsed")
             last_progress = now
         if periodic.due():
-            # The count of distinct supports travels with the state. Without it a resumed cell reports
-            # only what it saw since the last kill, which understates the evidence for the one thing this
-            # scheme is asked about: whether the support set ever settles.
+            # The count of distinct supports travels with the state, so a resumed cell reports every
+            # support it has seen.
             periodic.write(phase=3, x=x, iteration=np.int64(iteration),
                            seen_before=np.int64(seen_before + len(first_seen)))
         if deadline is not None and now >= deadline:
@@ -596,8 +578,8 @@ def solve_inclusion(net: dict, od: np.ndarray, mu: float, settings: Settings = D
     if not converged and stopped_on == "iteration limit" and settings.max_phase1_iterations is None:
         stopped_on = "support set did not settle"
     if not converged and stopped_on == "iteration limit":
-        # The budget is exhausted and the support set never stopped changing. That is a verdict about the
-        # cell and not a stop that resuming would get past, so it is named as one.
+        # The budget is exhausted before the support set settled, which is recorded as the cell's
+        # outcome.
         stopped_on = "support set did not settle"
     return InclusionResult(x=x, supports=[support for support, _ in recent.values()],
                            potential=potential, n_links=topo.n_links,
@@ -651,11 +633,9 @@ def polish(net: dict, od: np.ndarray, mu: float, x0: np.ndarray, potential: np.n
     last_progress = [started]
     evaluations = [0]
 
-    # SciPy grades its own termination in the max-norm, while this function, the certificate and the
-    # paper all grade in the relative 2-norm, which is larger by up to sqrt(|E|). Left alone the solver
-    # stops on a criterion up to 137x looser than the one applied to its answer, and a solve that met its
-    # own target is recorded as a failure. The scale travels with the iterate so that the norm handed to
-    # SciPy is the same object the answer is graded by.
+    # SciPy grades its own termination in the max-norm, while this function and the certificate grade in
+    # the relative 2-norm, which is larger by up to sqrt(|E|). The scale travels with the iterate so that
+    # the norm handed to SciPy is the one the answer is graded by.
     scale = [max(float(np.linalg.norm(x0)), 1e-30)]
 
     def relative_norm(v):
@@ -699,10 +679,9 @@ def polish(net: dict, od: np.ndarray, mu: float, x0: np.ndarray, potential: np.n
         x, method = best["x"], "time budget"
     except ValueError:
         # The Jacobian is singular where the cost clamp binds or the flow is zero, because the cost
-        # derivative vanishes there. That is a property of the cost function rather than a failure, and
-        # the Krylov step cannot proceed. The frozen-support map is averaged-contractive whatever the
-        # derivative, so damped averaging followed by plain iteration converges. The method actually used
-        # is returned, not substituted silently.
+        # derivative vanishes there, and the Krylov step cannot proceed. The frozen-support map is
+        # averaged-contractive whatever the derivative, so damped averaging followed by plain iteration
+        # converges. The method used is returned.
         method = "damped_averaging"
         x = np.asarray(x0, dtype=float).copy()
         for k in range(1, 400):
@@ -727,18 +706,16 @@ def polish(net: dict, od: np.ndarray, mu: float, x0: np.ndarray, potential: np.n
     x, relative = graded(x)
     if relative > settings.residual_tolerance and best["residual"] < relative:
         # The iterate the solver stopped on is not always the best it passed through, and the grade is
-        # taken after the clip, which the tracked residual was not. Only worth re-evaluating where the
-        # answer has already failed, because that is the only case in which the better point changes it.
+        # taken after the clip. Re-evaluated only where the answer is above tolerance, the one case in
+        # which the better point changes it.
         candidate, candidate_relative = graded(best["x"])
         if candidate_relative < relative:
             x, relative = candidate, candidate_relative
 
     converged = bool(method != "time budget" and relative <= settings.residual_tolerance)
     if not converged and checkpoint is not None:
-        # Phase two used to write a checkpoint only where the wall clock stopped it. A cell that ran to
-        # the solver's own termination and was then graded above tolerance saved nothing, so the run
-        # that said "to be continued" restarted it from the beginning and failed identically: a loop
-        # that made no progress. Whatever stopped it, the best point reached is worth resuming from.
+        # Whatever stopped the solve, the best point reached is checkpointed, so a resumed run continues
+        # from it.
         save_checkpoint(checkpoint, phase=2, x=x, relative=relative, potential=potential)
     return PolishResult(x=x, residual=relative, method=method, converged=converged)
 
@@ -780,10 +757,8 @@ def solve(net: dict, od: np.ndarray, mu: float, settings: Settings = DEFAULTS,
                           tiebreak=tiebreak, tiebreak_sign=tiebreak_sign,
                           checkpoint=checkpoint, deadline=deadline, progress=progress)
     if not phase1.converged:
-        # Phase two is not started. Polishing a support that has not settled drives the flow to machine
-        # precision against a support that is still going to move, which costs the time of the polish and
-        # buys a residual measured against the wrong thing. The cell is unfinished, its state is
-        # checkpointed, and it says so.
+        # Phase two is not started while the support can still move. The cell is unfinished and its
+        # state is checkpointed.
         return Equilibrium(x=phase1.x, residual=float("nan"), converged=False,
                            stopped_on=phase1.stopped_on, polish_method="not reached",
                            phase1=phase1, settings=settings)

@@ -5,13 +5,11 @@ Nothing is recomputed here, so the figures and the text cannot drift apart.
 Axis conventions. Iteration counts are drawn on linear axes. The set-diameter figure keeps a logarithmic
 ordinate against a linear abscissa, because that is the pair of axes on which an exponential contraction is
 a straight line and its rate is the slope; on a linear ordinate a decay over twelve orders of magnitude is
-a vertical drop onto the axis and nothing can be read off it. Results a table reports at least as well as a
-plot -- the accuracy bound and the parameter recovery -- are tabulated instead. The trace of the scale cell
+a vertical drop onto the axis and nothing can be read off it. The trace of the scale cell
 is logarithmic on both axes: its times run from seconds to hours and its gap over two orders of
 magnitude, and on a linear abscissa the whole descent would lie in the first hundredth of the axis.
 
-Figures are written into ``results/figures/``. Pass ``--out DIR`` to write them somewhere else, which is
-how they reach a manuscript source tree.
+Figures are written into ``results/figures/``. Pass ``--out DIR`` to write them elsewhere.
 
     python reproduction/tools/build_figures.py [--out DIR]
 """
@@ -36,7 +34,13 @@ from style import ARM_NAME, PALETTE, RC_PARAMS, display
 
 from endogenous_sue import witness
 from endogenous_sue.config import DIAMETER_NETWORKS, OSCILLATION_PANELS
-from reproduction.exhibits.records import at_reference, load_records, stopped_short, trace_stages
+from reproduction.exhibits.records import (
+    at_reference,
+    load_records,
+    stopped_short,
+    trace_stages,
+    traced_rows,
+)
 
 RESULTS = REPO_ROOT / "results" / "reproduce"
 FIGURES = REPO_ROOT / "results" / "figures"
@@ -52,10 +56,9 @@ def load(filename: str) -> list[dict]:
 def fig1_witness():
     """The five-node witness network.
 
-    One panel. The behaviour an earlier second panel tried to show is a set of numbers, and is stated in
-    the caption instead. The caption also carries the key -- which links are the two-way ring and what
-    the three numbers are -- because a legend set in the figure cannot be read at the width the paper
-    includes it at, and duplicates the caption when it can.
+    One panel. The caption carries the key -- which links are the two-way ring and what the three
+    numbers are -- because a legend set in the figure cannot be read at the width the paper includes it
+    at.
     """
     fig, ax = plt.subplots(figsize=(3.9, 1.8))
     position = {"O": (0.0, 0.0), "A": (1.60, 1.00), "B": (2.35, 0.0),
@@ -111,8 +114,7 @@ def fig2_naive_vs_damped():
     locks at a positive plateau and the damped count starts high and decays to zero. Sioux Falls is shown
     at the lowest dispersion because at unit dispersion the naive iteration converges on it.
 
-    Plateau values and freeze iterations are in the accompanying table; repeating them here only crowds
-    the panels.
+    Plateau values and freeze iterations are left out of the panels.
     """
     rows = load("convergence.jsonl")
     if not rows:
@@ -159,8 +161,7 @@ def fig3_set_diameter():
     """Diameter of the equilibrium set against the dispersion.
 
     The networks plotted are the ones the accompanying text discusses, and each is labelled through the
-    shared display-name map rather than by a prefix test, which is how one of them came to be drawn under
-    another's name.
+    shared display-name map.
     """
     rows = load("solution_set.jsonl")
     if not rows:
@@ -195,19 +196,97 @@ def fig3_set_diameter():
 
 
 
-#: The colour and marker of each model, the same in every figure that draws it.
+#: The colour and marker of each model, the same in every figure that draws it. Column generation takes
+#: the orange of slot 7: slots 4 and 5 fail the colour-vision validator beside the first four (slot 4 is
+#: Delta E 4.3 from slot 1 under protanopia, slot 5 0.4 from slot 2 under deuteranopia), and slot 7
+#: passes every separation check with them, worst pair unchanged at 9.9. Its contrast against the page,
+#: 2.81 to 1, asks for a second encoding, which the diamond and the tables of Section S6 give.
 ARM_MARKS = (("fixed", PALETTE[1], "s"), ("practical", PALETTE[0], "o"), ("pathbased", PALETTE[2], "^"),
-             ("exact", PALETTE[3], "x"))
+             ("exact", PALETTE[3], "x"), ("cg", PALETTE[7], "D"))
+
+
+def _with_column_generation(records: dict) -> dict:
+    """Each consistency row with the column-generated arm's fields of the same cell.
+
+    The arm runs in its own exhibit, which solves the full-graph equilibrium from its own flow. Its
+    distance to that equilibrium is kept only where that solve converged, as the tables keep it.
+    """
+    generated = {}
+    for record in load("pathbased_cg"):
+        if record.get("network") is not None and record.get("tau") is not None:
+            generated[(record["network"], float(record["tau"]))] = record
+    merged = {}
+    for key, record in records.items():
+        column = generated.get(key)
+        if column is None:
+            merged[key] = record
+            continue
+        fields = {name: value for name, value in column.items() if name.startswith("cg_")}
+        if column.get("full_status") != "converged":
+            fields.pop("cg_vs_full_cost_rel", None)
+        merged[key] = dict(record, **fields)
+    return merged
+
+
+#: The width of the journal's text block (elsarticle, review option, 12 pt: 390 pt), in inches. A figure
+#: that spans the text is drawn at this width, so that its fonts print at the sizes the style sets.
+TEXT_WIDTH = 390 / 72.27
+
+#: The sharpness grid on the common axis of the distance figures: the decades labelled, the rest ticked.
+TAU_LABELLED = (1, 10, 100)
+TAU_TICKED = (2, 5, 20, 50, 200)
+
+
+def _panel_title(network: str) -> str:
+    """A network's name as a panel title, broken once at the hyphen or space nearest its middle when it
+    is longer than a panel at the text width holds on one line."""
+    name = display(network)
+    cuts = [i for i, char in enumerate(name) if char in "- "]
+    if len(name) <= 16 or not cuts:
+        return name
+    cut = min(cuts, key=lambda i: abs(i - len(name) / 2))
+    return name[:cut + 1].rstrip() + "\n" + name[cut + 1:]
+
+
+def _distance_grid(count: int):
+    """The panel grid of the two distance figures: four columns at the text width with both axes shared,
+    so that every panel reads on the same scales and the fonts print at their set sizes."""
+    columns = min(4, count)
+    lines = (count + columns - 1) // columns
+    return plt.subplots(lines, columns, figsize=(TEXT_WIDTH, 1.3 * lines + 0.5), squeeze=False,
+                        sharex=True, sharey=True)
+
+
+def _finish_distance_grid(fig, axes, count: int, ylabel: str, xlim=(0.75, 270), labelled=TAU_LABELLED,
+                          ticked=TAU_TICKED, xlabel=r"sharpness $\tau$"):
+    """Logarithmic axes, the sharpness grid unless another is given, one label for each axis, and the
+    unused cells cleared."""
+    for axis in axes.flat[:count]:
+        axis.set_xscale("log")
+        axis.set_yscale("log")
+    first = axes.flat[0]
+    first.set_xlim(*xlim)
+    first.set_xticks(labelled)
+    first.set_xticklabels([f"{value:g}" for value in labelled])
+    first.set_xticks(ticked, minor=True)
+    first.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
+    lines, columns = axes.shape
+    for index in range(count, lines * columns):
+        axes.flat[index].axis("off")
+        if index - columns >= 0:
+            axes.flat[index - columns].xaxis.set_tick_params(labelbottom=True)
+    fig.supxlabel(xlabel, fontsize=plt.rcParams["axes.labelsize"])
+    fig.supylabel(ylabel, fontsize=plt.rcParams["axes.labelsize"])
 
 
 def fig4_dichotomy():
     """Relative cost distance to the full-graph equilibrium against sharpness, per network.
 
     One panel per tier network with at least two cells where the full graph is defined. The endogenous
-    support's practical route should fall exponentially in the sharpness (a straight line on the
-    logarithmic ordinate, Theorem A), the fixed free-flow support should settle on a floor (Theorem D),
-    and the path-based model is drawn as the field's other practice model. The exact route's points, where
-    the tau-keyed certificate sweep deposited them, are drawn as markers.
+    support's practical route falls exponentially in the sharpness (a straight line on the logarithmic
+    ordinate, exponential consistency), the fixed free-flow support settles on a floor (the exclusion
+    error of the free-flow support), and the path-based model is drawn as the field's other practice
+    model, on its fixed set and by column generation. The exact route's points are drawn as markers.
 
     Two kinds of cell are drawn apart from the lines. Where the full-graph solve was started at an
     arm's flow and returned it, the distance is below what the reference resolves: there is no
@@ -219,6 +298,7 @@ def fig4_dichotomy():
     for record in load("consistency"):
         if record.get("network") is not None and record.get("tau") is not None:
             records[(record["network"], float(record["tau"]))] = record
+    records = _with_column_generation(records)
     panels = []
     for network in CERTIFICATE_TIER:
         rows = sorted((tau, record) for (name, tau), record in records.items() if name == network
@@ -228,10 +308,7 @@ def fig4_dichotomy():
     if not panels:
         print("fig4_dichotomy: no network has two cells with a converged full graph; nothing drawn")
         return False
-    columns = min(4, len(panels))
-    lines = (len(panels) + columns - 1) // columns
-    fig, axes = plt.subplots(lines, columns, figsize=(1.75 * columns + 0.6, 1.7 * lines + 0.7),
-                             squeeze=False, sharey=True)
+    fig, axes = _distance_grid(len(panels))
     arms = tuple((arm, ARM_NAME[arm], colour, marker) for arm, colour, marker in ARM_MARKS)
     legend = {}
     for axis, (network, rows) in zip(axes.flat, panels):
@@ -256,20 +333,10 @@ def fig4_dichotomy():
                           markerfacecolor="white", linestyle="none", clip_on=False,
                           transform=axis.get_xaxis_transform(),
                           label="below the tolerance of the full-graph solve")
-        axis.set_xscale("log")
-        axis.set_yscale("log")
-        taus = [tau for tau, _ in rows]
-        axis.set_xticks(taus)
-        axis.set_xticks([], minor=True)
-        axis.set_xticklabels([f"{tau:g}" for tau in taus])
-        axis.set_title(display(network))
-        axis.set_xlabel(r"sharpness $\tau$")
+        axis.set_title(_panel_title(network))
         for handle, label in zip(*axis.get_legend_handles_labels()):
             legend.setdefault(label, handle)
-    for axis in axes.flat[len(panels):]:
-        axis.axis("off")
-    fig.supylabel("relative cost distance to the full-graph equilibrium",
-                  fontsize=plt.rcParams["axes.labelsize"])
+    _finish_distance_grid(fig, axes, len(panels), "relative cost distance to the full-graph equilibrium")
     names = [label for _, label, _, _ in arms if label in legend]
     names += [label for label in legend if label not in names]
     fig.tight_layout()
@@ -285,16 +352,17 @@ def fig5_anchor():
     """Relative cost distance to the user equilibrium against sharpness, on every tier network.
 
     The companion of the dichotomy figure, drawn where the full graph is not needed. The endogenous
-    support should approach the deterministic equilibrium as the sharpness grows (Theorem C), and the
-    fixed support should level off wherever the deterministic flow uses a link its support excludes
-    (Theorem D). Chicago-Sketch, where the full graph is undefined, has a panel here. An arm that stopped
-    before its tolerance is drawn open and unconnected.
+    support approaches the deterministic equilibrium as the sharpness grows, and the fixed support
+    levels off wherever the deterministic flow uses a link its support excludes (the exclusion error of
+    the free-flow support). Chicago-Sketch's panel is the one network where path-based logit is drawn by
+    column generation alone. An arm that stopped before its tolerance is drawn open and unconnected.
     """
     from endogenous_sue.config import CERTIFICATE_TIER
     records = {}
     for record in load("consistency"):
         if record.get("network") is not None and record.get("tau") is not None:
             records[(record["network"], float(record["tau"]))] = record
+    records = _with_column_generation(records)
     panels = []
     for network in CERTIFICATE_TIER:
         rows = sorted((tau, record) for (name, tau), record in records.items() if name == network
@@ -304,10 +372,7 @@ def fig5_anchor():
     if not panels:
         print("fig5_anchor: no network has two cells with a distance to the user equilibrium")
         return False
-    columns = min(4, len(panels))
-    lines = (len(panels) + columns - 1) // columns
-    fig, axes = plt.subplots(lines, columns, figsize=(1.75 * columns + 0.6, 1.7 * lines + 0.7),
-                             squeeze=False, sharey=True)
+    fig, axes = _distance_grid(len(panels))
     arms = tuple((arm, ARM_NAME[arm], colour, marker) for arm, colour, marker in ARM_MARKS)
     legend = {}
     for axis, (network, rows) in zip(axes.flat, panels):
@@ -324,20 +389,10 @@ def fig5_anchor():
                 axis.plot(*zip(*short), marker=marker, markersize=3.5, color=colour,
                           markerfacecolor="white", linestyle="none",
                           label="stopped before its tolerance")
-        axis.set_xscale("log")
-        axis.set_yscale("log")
-        taus = [tau for tau, _ in rows]
-        axis.set_xticks(taus)
-        axis.set_xticks([], minor=True)
-        axis.set_xticklabels([f"{tau:g}" for tau in taus], fontsize=6)
-        axis.set_title(display(network))
-        axis.set_xlabel(r"sharpness $\tau$")
+        axis.set_title(_panel_title(network))
         for handle, label in zip(*axis.get_legend_handles_labels()):
             legend.setdefault(label, handle)
-    for axis in axes.flat[len(panels):]:
-        axis.axis("off")
-    fig.supylabel("relative cost distance to the user equilibrium",
-                  fontsize=plt.rcParams["axes.labelsize"])
+    _finish_distance_grid(fig, axes, len(panels), "relative cost distance to the user equilibrium")
     names = [label for _, label, _, _ in arms if label in legend]
     names += [label for label in legend if label not in names]
     fig.tight_layout()
@@ -354,8 +409,10 @@ def fig5_anchor():
 #: marker would be read by nobody.
 TRACE_LABELLED = (10, 1000)
 
-#: Ticks of the trace's time axis, in seconds, with the unit a reader thinks in at that length.
-TRACE_TIME_TICKS = ((10, "10 s"), (60, "1 min"), (600, "10 min"), (3600, "1 h"), (21600, "6 h"))
+#: Ticks of the trace's time axis, in seconds, with the unit a reader thinks in at that length. A panel
+#: shows those inside its own range, and every panel reaches down to ``TRACE_TIME_FLOOR`` at least.
+TRACE_TIME_TICKS = ((1, "1 s"), (10, "10 s"), (60, "1 min"), (600, "10 min"), (3600, "1 h"), (21600, "6 h"))
+TRACE_TIME_FLOOR = 10
 
 #: The four sides a count can take beside its marker, in order of preference: the offset in points and
 #: the alignment that puts the label's near edge at that offset.
@@ -478,7 +535,7 @@ def _trace_panel(ax, record, settled, network, tau):
     ax.set_xscale("log")
     ax.set_yscale("log")
     left = min(0.6 * min([fixed_seconds] + [stage["seconds"] for stage in stages]),
-               0.9 * TRACE_TIME_TICKS[0][0])
+               0.9 * TRACE_TIME_FLOOR)
     ax.set_xlim(left, right)
     ticks = [(value, label) for value, label in TRACE_TIME_TICKS if left <= value <= right]
     if len(ticks) >= 2:
@@ -522,21 +579,21 @@ def _trace_panel(ax, record, settled, network, tau):
 def fig6_trace():
     """The gap to the user equilibrium against wall time, one panel per traced cell.
 
-    The scale cell, and from 2026-11-18 Chicago-Sketch at tau 200 (PLAN 2.6, R8b). Each panel is drawn
+    The scale cell and Chicago-Sketch at tau 200. Each panel is drawn
     by `_trace_panel`. The trace's row is drawn against the scale row only where the two describe one
     instance: the same settled flow by digest and the same gap for the fixed support.
     """
-    cells = {}
-    for name in ("scale_trace", "scale"):
-        for record in load(name):
-            if record.get("network") is not None and record.get("tau") is not None:
-                cells.setdefault((record["network"], float(record["tau"])), {})[name] = record
+    cells = {key: {"scale_trace": record}
+             for key, record in traced_rows(load("scale_trace"), load("budget_trace")).items()}
+    for record in load("scale"):
+        if record.get("network") is not None and record.get("tau") is not None:
+            cells.setdefault((record["network"], float(record["tau"])), {})["scale"] = record
     drawable = [(cell, rows) for cell, rows in sorted(cells.items()) if "scale_trace" in rows]
     if not drawable:
         print("fig6_trace: no trace of the scale cell is recorded; nothing drawn")
         return False
-    # One panel is printed at 0.62 of the text width, two at the full width, each at its own size.
-    width = 3.9 if len(drawable) == 1 else 3.2
+    # Two panels are drawn at the text width, so that they print at the size they are drawn.
+    width = 3.9 if len(drawable) == 1 else TEXT_WIDTH / 2
     fig, axes = plt.subplots(1, len(drawable), figsize=(width * len(drawable), 2.75), squeeze=False)
     counts = []
     for ax, ((network, tau), rows) in zip(axes[0], drawable):
@@ -569,8 +626,110 @@ def fig6_trace():
     return True
 
 
+#: The sharpness grid as an ordinal ramp in the endogenous support's hue, light to dark, built in OKLCH at
+#: the hue of ``PALETTE[0]`` with lightness from 0.70 to 0.30. The light end is 2.6:1 on white.
+TAU_RAMP = ("#33AFCA", "#139DB7", "#0E8AA2", "#06788D", "#076678", "#035564", "#024451", "#02343E")
+
+#: The budget axis of the budget figure, in multiples of the free-flow solve time.
+BUDGET_XLIM = (0.08, 800)
+BUDGET_LABELLED = (0.1, 1, 10, 100)
+BUDGET_TICKED = (2, 5, 20, 50, 200)
+
+
+def _budget_steps(record: dict):
+    """The budget rule on one budget-trace row, as a step curve.
+
+    At a budget of m times the free-flow solve time the flow in hand is the last stage whose loop time
+    plus its own solve fits the budget, and before any stage fits it is the free-flow support's, whose
+    own solve ends at m = 1. The curve gives, from the first budget at which a flow is in hand to the
+    time of the last stage, the distance to the user equilibrium of the flow in hand over the free-flow
+    support's. It is the rule of ``build_tables.budget_answer``, at every budget.
+    """
+    stages = trace_stages(record)
+    fixed = float(record["fixed_seconds"])
+    base = float(record["fixed_vs_ue_cost_rel"])
+    times = [stage["seconds"] / fixed for stage in stages]
+    xs, ys, held = [], [], None
+    if not times or min(times) > 1.0:
+        xs, ys = [1.0], [1.0]
+    for time in sorted(set(times)):
+        index = max(i for i, t in enumerate(times) if t <= time)
+        if index != held:
+            held = index
+            xs.append(time)
+            ys.append(stages[index]["vs_ue_cost_rel"] / base)
+    if times:
+        end = times[-1] if times[-1] >= xs[-1] else xs[-1]
+        xs.append(end)
+        ys.append(ys[-1])
+    return xs, ys
+
+
+def fig7_budget():
+    """Distance to the user equilibrium against a budget of wall time, on every cell.
+
+    One panel per tier network, one step curve per sharpness: the distance of the flow in hand at a
+    budget of m times the free-flow solve time, over the free-flow support's distance, by the budget rule
+    of `_budget_steps`. Below one the flow in hand is closer to the user equilibrium than the free-flow
+    support's. A curve ends at the time of its last stage, marked where the loop stopped there by its own
+    test. Only rows whose free-flow solve was timed after the kernels were compiled are drawn, because
+    the budget is a multiple of that time.
+    """
+    from endogenous_sue.config import CERTIFICATE_TIER, TAU_GRID
+    latest = {}
+    for record in load("budget_trace"):
+        if record.get("network") is not None and record.get("tau") is not None:
+            latest[(record["network"], float(record["tau"]))] = record
+    rows = {key: record for key, record in latest.items() if record.get("kernels_warmed") is True}
+    if len(rows) < len(latest):
+        print(f"fig7_budget: {len(latest) - len(rows)} cell(s) whose latest row timed the free-flow solve "
+              f"before the kernels were compiled, not drawn")
+    panels = []
+    for network in CERTIFICATE_TIER:
+        mine = [(float(tau), rows[(network, float(tau))]) for tau in TAU_GRID
+                if (network, float(tau)) in rows]
+        if mine:
+            panels.append((network, mine))
+    if not panels:
+        print("fig7_budget: no budget-trace row timed after compilation; nothing drawn")
+        return False
+    colour = {float(tau): TAU_RAMP[index % len(TAU_RAMP)] for index, tau in enumerate(TAU_GRID)}
+    fig, axes = _distance_grid(len(panels))
+    legend = {}
+    for axis, (network, mine) in zip(axes.flat, panels):
+        axis.axvline(2.0, color="0.6", linewidth=0.6, linestyle=":", zorder=1)
+        axis.plot([1.0, BUDGET_XLIM[1]], [1.0, 1.0], color=PALETTE[1], linewidth=0.8, zorder=2)
+        axis.plot([1.0], [1.0], marker="s", markersize=3, color=PALETTE[1], linestyle="none", zorder=4,
+                  label="free-flow support")
+        for tau, record in mine:
+            xs, ys = _budget_steps(record)
+            axis.step(xs, ys, where="post", color=colour[tau], linewidth=1.0, zorder=3,
+                      label=rf"$\tau={tau:g}$")
+            if record.get("loop_stopped_by_its_own_test"):
+                axis.plot([xs[-1]], [ys[-1]], marker="o", markersize=2.5, color=colour[tau],
+                          linestyle="none", zorder=4)
+        axis.set_title(_panel_title(network))
+        for handle, label in zip(*axis.get_legend_handles_labels()):
+            legend.setdefault(label, handle)
+    stop = matplotlib.lines.Line2D([], [], marker="o", markersize=2.5, color="0.35", linestyle="none")
+    legend["stop of the loop by its own test"] = stop
+    _finish_distance_grid(fig, axes, len(panels),
+                          "distance to the user equilibrium,\nover the free-flow support's",
+                          xlim=BUDGET_XLIM, labelled=BUDGET_LABELLED, ticked=BUDGET_TICKED,
+                          xlabel="budget, in multiples of the free-flow solve time")
+    names = [rf"$\tau={float(tau):g}$" for tau in TAU_GRID if rf"$\tau={float(tau):g}$" in legend]
+    names += [label for label in legend if label not in names]
+    fig.tight_layout()
+    fig.legend([legend[label] for label in names], names, loc="upper center", ncol=5, frameon=False,
+               bbox_to_anchor=(0.5, 0.01))
+    fig.savefig(FIGURES / "fig7_budget.pdf")
+    plt.close(fig)
+    print(f"fig7_budget: {len(panels)} panel(s), {sum(len(mine) for _, mine in panels)} cell(s)")
+    return True
+
+
 FIGURE_FUNCTIONS = (fig1_witness, fig2_naive_vs_damped, fig3_set_diameter, fig4_dichotomy, fig5_anchor,
-                    fig6_trace)
+                    fig6_trace, fig7_budget)
 
 
 def main(argv=None):

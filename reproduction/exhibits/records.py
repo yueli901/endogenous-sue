@@ -29,8 +29,10 @@ from endogenous_sue.config import (
     PINNED_COMMIT,
     RESULTS_ROOT,
     TAU_EXHIBITS,
+    DeadlineReached,
     Settings,
 )
+from endogenous_sue.equilibrium import SupportRule, solve
 from endogenous_sue.network import NetworkArrays
 from endogenous_sue.preflight import inspect_network, report_lines
 from endogenous_sue.provenance import stamp
@@ -42,8 +44,33 @@ RESULTS = RESULTS_ROOT / "reproduce"
 EXIT_INCOMPLETE = 2
 
 __all__ = ["Exhibit", "EXIT_INCOMPLETE", "sink_paths", "load_records", "file_fingerprint",
-           "jsonable", "peak_rss_mb", "allocated_cores",
-           "STOPPED_SHORT_STATUSES", "stopped_short", "at_reference", "trace_stages"]
+           "jsonable", "peak_rss_mb", "allocated_cores", "warm_kernels",
+           "STOPPED_SHORT_STATUSES", "stopped_short", "at_reference", "trace_stages", "traced_rows"]
+
+
+def warm_kernels(net: dict, od: np.ndarray, mu: float, settings: Settings,
+                 deadline: float | None = None) -> bool:
+    """Compile the solver's kernels on this network before anything is timed.
+
+    The kernels compile at their first call and are not cached on disk, so the first timed solve of a
+    process would carry the compilation. On Sioux Falls at tau 20 the free-flow solve takes 0.573 s the
+    first time and 0.040 s the second, and the exact route 0.496 s against 0.145 s. Every budget of the
+    budget trace is a multiple of the free-flow solve's time, which made each one more than ten times
+    its declared size on the seven smaller networks.
+
+    One untimed fixed-support solve of the same network compiles every kernel at the argument types the
+    timed calls use, the exact route's face solves included (Berlin-Tiergarten at tau 10, relaxed: 1.474 s
+    cold, 1.127 s after it, 1.126 s the second time). The network has to be the same one, because the
+    size of the network decides which loading kernel runs. The dispersion does not matter.
+
+    Returns whether the warm-up ran to its end. One stopped by the run's deadline leaves the cell to the
+    same deadline, which stops it before anything is timed.
+    """
+    try:
+        solve(net, od, mu, settings, rule=SupportRule.FIXED, deadline=deadline)
+    except DeadlineReached:
+        return False
+    return True
 
 
 def allocated_cores() -> int:
@@ -62,10 +89,8 @@ def allocated_cores() -> int:
 def peak_rss_mb() -> float | None:
     """The process's high-water resident memory, in mebibytes, or ``None`` where it cannot be read.
 
-    Recorded with every result because a memory request is otherwise a guess repeated: the cluster
-    scripts ask for a figure someone measured once, by hand, on one network, and nothing since has
-    checked it. This is the process maximum rather than the current size, so it survives the peak having
-    already been released.
+    Recorded with every result, so that a job's memory request can be sized from it. This is the process
+    maximum rather than the current size.
     """
     try:
         import resource
@@ -130,7 +155,8 @@ class Exhibit:
         self.sink = RESULTS / f"{name}.jsonl"
         self.parser = argparse.ArgumentParser(prog=name, description=description)
         if networks:
-            self.parser.add_argument("--networks", help="comma-separated names (default: the corpus)")
+            self.parser.add_argument("--networks",
+                                     help="comma-separated names (default: every declared network)")
             self.parser.add_argument("--max-links", type=int, default=None,
                                      help="skip networks larger than this")
         if dispersions:
@@ -155,10 +181,7 @@ class Exhibit:
                                       "passed, rather than waiting to be killed by a scheduler")
         self.parser.add_argument("--cell-seconds", type=float, default=None, metavar="SECONDS",
                                  help="give each cell its own budget, so one long cell does not consume "
-                                      "the run. Without it the first cell of a network can exhaust the "
-                                      "whole wall and the remaining dispersions are never attempted at "
-                                      "all: that is how twelve corpus cells came to be reported missing "
-                                      "when they had never been tried")
+                                      "the run and every declared cell is attempted")
         self.args = None
         self.settings = DEFAULTS
         self.run_spec: dict = {}
@@ -191,9 +214,8 @@ class Exhibit:
     def declared(self) -> list[tuple]:
         """The cells this exhibit is required to produce, from the declarations in ``config``.
 
-        An exhibit with no declaration falls back to the corpus crossed with the dispersion grid, which is
-        what a new exhibit gets before anyone has decided what it should run. The validator reports that
-        as undeclared rather than treating it as a choice.
+        An exhibit with no declaration falls back to the networks of ``config.NETWORKS`` crossed with the
+        dispersion grid, and the validator reports it as undeclared.
         """
         declared = EXHIBIT_CELLS.get(self.name)
         if declared is not None:
@@ -249,10 +271,8 @@ class Exhibit:
     def dispersions(self) -> list[float]:
         """The dispersions this run covers.
 
-        An exhibit that declares its cells takes them from the declaration. One that does not -- the
-        witness, which is a fixed synthetic network and not a corpus sweep -- takes them from its own
-        argument, whose default is the grid it declares for itself. Deriving them from the corpus cells
-        in that case silently drops any dispersion the corpus grid does not have.
+        An exhibit that declares its cells takes them from the declaration. One that does not, the
+        witness, takes them from its own argument, whose default is the grid it declares for itself.
         """
         if EXHIBIT_CELLS.get(self.name) is None:
             return [float(value) for value in self.args.dispersions.split(",")]
@@ -335,10 +355,7 @@ class Exhibit:
     def cell_deadline(self):
         """When the cell now starting must stop, whichever of its own budget and the run's comes first.
 
-        A per-cell budget is what lets a sweep reach every dispersion. The corpus sweep runs a whole
-        network per task, and on Austin, Hessen-Asymmetric and Sydney the first dispersion took the whole
-        twelve-hour wall, so mu=1, 2, 5 and 10 were never attempted. They were then reported as missing
-        alongside the one that had genuinely been tried, which is a different thing.
+        A per-cell budget lets a sweep that runs several cells in one task reach every one of them.
         """
         budget = getattr(self.args, "cell_seconds", None)
         own = None if budget is None else perf_counter() + float(budget)
@@ -348,11 +365,8 @@ class Exhibit:
     def unresolved(self, network: str, mu: float, reason: str, **fields) -> None:
         """Record that one cell reached the end of a declared budget without settling.
 
-        This is a result and not an absence. A cell that is simply missing from the sink is
-        indistinguishable from one nobody ran, and the reader cannot tell a network the method does not
-        settle on from a job the scheduler killed. What the run did reach is recorded, with the
-        quantities it could not measure left as ``None`` so the tables print ``n.r.`` rather than a
-        number that was never computed.
+        The row is a result, so the cell is present in the sink. What the run did reach is recorded, with
+        the quantities it did not measure left as ``None`` so the tables print ``n.r.``.
         """
         self.emit(dict(exhibit=self.name, network=network, mu=mu, converged=False,
                        stopped_on=reason, unresolved=True, **fields))
@@ -380,11 +394,8 @@ class Exhibit:
         does not skip it, and it resumes from its checkpoint. That is right for a cell that will finish
         given another round.
 
-        It is wrong for a cell that will not, and under ``--terminal`` this writes an unresolved result
-        instead. A sweep whose cells are resubmitted until something settles has made its budget a free
-        parameter, and an evaluation run declares its last round in advance. Absence then stops being a
-        promise to continue and becomes indistinguishable from a cell nobody attempted: ten cells of the
-        first held-out array ran twelve hours each and left the sink unable to say they had been tried.
+        Under ``--terminal`` this writes an unresolved result instead, for a run that declares its last
+        round in advance.
         """
         if getattr(self.args, "terminal", False):
             self.unresolved(network, mu, reason, **fields)
@@ -410,11 +421,8 @@ class Exhibit:
         """Remove a finished cell's state, every part of it, so a later run does not resume into it.
 
         Matched against this cell's own names and not by prefix. A dispersion is formatted with ``%g``,
-        so the stem for mu=1 is ``..._mu1`` and a prefix glob on it also matches ``..._mu10.npz`` and the
-        ``.partial`` file a concurrent write is holding. The mu=1 cell of one array task therefore
-        deleted the mu=10 cell's state from another, silently where the two merely overlapped and with a
-        ``FileNotFoundError`` where it landed between the write and the rename -- which is how
-        full_graph Hessen-Asymmetric mu=10 died after eleven hours.
+        so the stem for mu=1 is ``..._mu1`` and a prefix glob on it would also match ``..._mu10.npz`` and
+        the ``.partial`` file a concurrent write is holding.
         """
         prefix = self.checkpoint_for(network, mu)
         if prefix is None:
@@ -432,13 +440,11 @@ class Exhibit:
     def preflight(self) -> dict:
         """Print what this run found and what it will do, before it spends anything.
 
-        Every network it is about to sweep is opened, sized and checked for the elements the model has no
-        answer for, with each value beside the threshold that judges it. A cell can run for hours; a run
-        started on the wrong data still produces numbers, and the only cheap moment to notice is now.
+        Every network it is about to sweep is opened, sized and checked for the elements the model treats
+        specially, with each value beside the threshold that judges it.
 
         Returns the reports, so a caller can record them or refuse to continue. Nothing here raises: the
-        decision to stop is the reader's, and a warning that aborted the run would make a diagnostic into
-        a gate on cells that are merely unusual.
+        decision to stop is the reader's.
         """
         cells, pending = self.cells, self.pending
         print(f"[{self.name}] pre-flight", flush=True)
@@ -460,10 +466,7 @@ class Exhibit:
             try:
                 network, demand = self.loader(name)
             except (ValueError, KeyError, OSError) as exc:
-                # The docstring above promises this method does not raise, and it has to be true: the
-                # pre-flight runs before the loop that would record anything, so an exception here loses
-                # the whole job and leaves every one of its cells indistinguishable from a cell nobody
-                # ran. The sweep reaches the same refusal and records it per cell.
+                # Reported, not raised: the sweep reaches the same refusal and records it per cell.
                 print(f"  {name}: REFUSED, {exc}", flush=True)
                 continue
             report = inspect_network(name, network, demand)
@@ -617,6 +620,26 @@ def at_reference(record: dict, arm: str, reference: str = "full") -> bool:
     and the tables, the figure and the bound count each have to treat it as that.
     """
     return record.get(f"{arm}_vs_{reference}_cost_rel") == 0
+
+
+def traced_rows(trace_records, budget_records) -> dict:
+    """The traced cells, keyed (network, tau), and the row each is read from.
+
+    The trace exhibit's rows, except where the budget trace holds the same cell with its free-flow solve
+    timed after the kernels are compiled. That is Chicago-Sketch at tau 200, which the budget trace runs
+    with every other cell and the same stages. The last row written for a cell wins in each sink.
+    """
+    cells = {}
+    for record in trace_records:
+        if record.get("network") is not None and record.get("tau") is not None:
+            cells[(record["network"], float(record["tau"]))] = record
+    for record in budget_records:
+        if record.get("network") is None or record.get("tau") is None:
+            continue
+        key = (record["network"], float(record["tau"]))
+        if key in cells and record.get("kernels_warmed") is True:
+            cells[key] = record
+    return cells
 
 
 def trace_stages(record: dict) -> list[dict]:

@@ -102,7 +102,7 @@ def _violation_margin(column, disagreeing):
     its own cost or because a link it omits is. A disagreement on a link whose gap is exactly zero is a
     link the candidate holds but which is tied at its own cost, and a small perturbation could restore
     it; a disagreement with a nonzero gap is strictly signed and survives perturbation. The failure of
-    the candidate is robust as soon as one disagreeing link has a nonzero gap (proof14, Theorem E), so
+    the candidate is robust as soon as one disagreeing link has a nonzero gap (robust non-existence), so
     the statistic is the largest gap over the disagreeing links. Null when the candidate reproduces
     itself.
     """

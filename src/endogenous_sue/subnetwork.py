@@ -186,9 +186,7 @@ def structural_ties(topo: Topology, column: np.ndarray, d: int, tolerance: float
     the tie never resolves either way. Such a tie creates no set-valuedness and no switching. It arises
     wherever the data permit transit through centroids that connect by zero-cost connector pairs:
     Chicago-Sketch has one such pair per zone, so every link into a foreign zone is tied for every
-    destination at every cost. Counting those as eligibility ties made every Chicago-Sketch cost "tied"
-    and its isolation margin zero. The search runs over the level forced links alone,
-    which are few.
+    destination at every cost. The search runs over the level forced links alone, which are few.
     """
     tail, head = topo.tail, topo.head
     finite = np.isfinite(column[tail]) & np.isfinite(column[head])
@@ -203,7 +201,7 @@ def structural_ties(topo: Topology, column: np.ndarray, d: int, tolerance: float
         return inert
     # Forced links only. A level link that is in the support because floating point makes it strictly
     # efficient by 1e-14 is one direction of a genuine two-way tie, and walking along it would misread
-    # the other direction as structural; a first version did, and halved Chicago-Sketch's genuine ties.
+    # the other direction as structural.
     forced = (head == d) & (tail != d)
     if topo.zero_dep_conn:
         forced |= (tail < topo.n_zones) & (tail != d)
@@ -241,8 +239,8 @@ def isolation_margin(topo: Topology, potential: np.ndarray, tolerance: float = 1
     on every network that has one.
 
     The exclusions are gated on the same flags :func:`active_for_dest` gates them on. Applying the
-    transit exclusion unconditionally makes the margin vacuous on a network whose nodes are all
-    centroids, because every link then arrives at some centroid and none is eligible.
+    transit exclusion unconditionally would leave no eligible link on a network whose nodes are all
+    centroids, because every link then arrives at some centroid.
 
     Structural ties (:func:`structural_ties`) are left out as well: their gap is zero at every cost and
     no admissible support can contain them, so they decide nothing and would hold this margin at zero.
@@ -266,8 +264,7 @@ def eligible_links(topo: Topology, column: np.ndarray, d: int) -> np.ndarray:
 
     Public so that every tie or exclusion count outside this module uses this gating and no other. A
     count that excludes a foreign centroid's incoming links unconditionally is empty on a network whose
-    nodes are all zones, and reads as "no ties" there whatever the cost says. That happened once, in
-    the certificate sweep's inventory.
+    nodes are all zones.
     """
     return _eligible_links(topo, column, d)
 
@@ -340,19 +337,16 @@ def excess_margin(topo: Topology, potential: np.ndarray, cost: np.ndarray, od: n
 
     A walk that uses a link ``e = (i, j)`` outside the strict support costs at least
     ``c_e + pi(j) - pi(i)`` more than the shortest path from wherever it started, and that excess is
-    what the full-graph approximation bound decays with (`manuscript/proofs/proof14_phase_consistency.md`,
-    Lemma 4). The minimum runs over every eligible link whose gap is at most the tie band. A tied link
-    is therefore counted, with its own cost as its excess: the strict rule leaves it out, and a walk
-    through it is an excluded walk like any other. That includes a tie no admissible support can
-    contain (:func:`structural_ties`), which is left out of the isolation margin and of the tie counts
-    and not of this margin. Until 2026-11-16 the minimum ran over links with a negative gap only, and
-    so came out too large wherever a tied link cost less than the excess of every excluded one. Rows
-    that record this margin carry ``config.MARGIN_REVISION`` from that date.
+    what the full-graph approximation bound of the paper decays with. The minimum runs over every
+    eligible link whose gap is at most the tie band. A tied link is therefore counted, with its own cost
+    as its excess: the strict rule leaves it out, and a walk through it is an excluded walk like any
+    other. That includes a tie no admissible support can contain (:func:`structural_ties`), which is left
+    out of the isolation margin and of the tie counts and not of this margin. Rows that record this
+    margin carry ``config.MARGIN_REVISION``.
 
     It is never below the smallest cost of an eligible link, less the band, because the gap is not
-    above the band on the links it runs over. The :func:`exclusion_margin` minimises ``|g|`` over the
-    strictly excluded pairs and can be arbitrarily small. It is kept because deposited records carry
-    it, and the two must not be confused.
+    above the band on the links it runs over. :func:`exclusion_margin` minimises ``|g|`` over the
+    strictly excluded pairs, a different quantity that the records also carry.
 
     Returns infinity where every eligible link is strictly efficient.
     """

@@ -4,11 +4,9 @@ The cost of link ``e`` carrying flow ``x_e`` is
 
     t_e(x_e) = fft_e (1 + b_e (x_e / cap_e) ** power_e).
 
-The load ratio is clamped before the exponentiation. Clamping after it does not help: the overflow has
-already produced an infinity, and under automatic differentiation a value repaired afterwards still
-carries a non-finite derivative. The clamp level is set from the float64 exponent range rather than
-chosen, because above it the cost is constant in flow and the strict monotonicity the theory assumes
-fails; the level is therefore the weakest guard the arithmetic admits, not a modelling choice.
+The load ratio is clamped before the exponentiation, because an overflow, once produced, leaves a
+non-finite derivative under automatic differentiation. The clamp level is set from the float64 exponent
+range, the weakest guard the arithmetic admits: above it the cost is constant in flow.
 """
 from __future__ import annotations
 
@@ -52,10 +50,9 @@ def bpr_inverse(c: np.ndarray, fft: np.ndarray, cap: np.ndarray,
                 b: np.ndarray, power: np.ndarray) -> np.ndarray:
     """The flow at which the cost is ``c``, on the unclamped branch, zero below free flow.
 
-    The cost-space programs of the full-graph and path-based models (proof14, Lemmas 2 and 4b) use
-    the inverse cost map as the gradient of the Beckmann conjugate. Links with ``b = 0`` have constant
-    cost and no inverse; they return zero, and a caller working in variable coordinates must leave
-    them out.
+    The cost-space programs of the full-graph and path-based models use the inverse cost map as the
+    gradient of the Beckmann conjugate. Links with ``b = 0`` have constant cost and no inverse; they
+    return zero, and a caller working in variable coordinates leaves them out.
     """
     capped = np.clip(cap, MIN_CAPACITY, None)
     positive = fft > 0.0

@@ -1,19 +1,7 @@
-"""Shared presentation: network names, number formatting, and figure style.
-
-Presentation only. Corpus membership, the dispersion grid and the exclusion rule are settings and live in
-:mod:`endogenous_sue.config`; duplicating them here is how a table comes to disagree with the data.
-"""
+"""Shared presentation: network names, number formatting, and figure style."""
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import numpy as np
-
-_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
-sys.path.insert(0, str(_ROOT / "src"))
-
-from endogenous_sue.config import DISPERSIONS, EXCLUDED_NETWORKS  # noqa: E402,F401
 
 # Display names. A network absent here prints under its own name, which is the safe default: an entry
 # that guesses from a prefix will eventually label one network as another.
@@ -33,6 +21,7 @@ ARM_NAME = {
     "practical": "endogenous support (ours), practical route",
     "exact": "endogenous support (ours), exact route",
     "pathbased": "path-based logit",
+    "cg": "path-based logit, column generation",
     "full": "full-graph model",
 }
 

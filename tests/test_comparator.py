@@ -1,9 +1,5 @@
-"""The full-graph comparator under the destination rule.
-
-Each test fixes something the first submission got wrong or never checked: the screen counted walks
-through centroids that no support admits, the value recursion let them in while the propagation threw
-their flow away, and the gap of a flow against the full-graph model was never a reported quantity.
-"""
+"""The full-graph comparator under the destination rule: the screen, the value recursion, the loading and
+the gap of a flow against the full-graph model."""
 from __future__ import annotations
 
 import unittest
@@ -179,8 +175,7 @@ def _tied_detour():
     return net, od
 
 
-#: A band below zero restricts the margin to links with a negative gap, the set it ran over until
-#: 2026-11-16.
+#: A band below zero restricts the margin to links with a negative gap.
 STRICTLY_EXCLUDED_ONLY = -np.finfo(float).tiny
 
 
@@ -326,7 +321,7 @@ def _unscaled_loading(arrays, topo, od, mu, cost):
 
 
 class ScalingTest(unittest.TestCase):
-    """The walk sums are solved with the shortest-path weight divided out (2026-11-13).
+    """The walk sums are solved with the shortest-path weight divided out.
 
     Undivided, the sum from an origin is of the order of ``exp(-mu pi)`` and is zero in double
     precision once ``mu pi`` passes about seven hundred, so a sharp, well-posed cell was reported as
@@ -390,9 +385,8 @@ class ScalingTest(unittest.TestCase):
 class NewtonStageTest(unittest.TestCase):
     """The reference solver finishes by Newton-Krylov where its accelerated iteration stops short.
 
-    Added 2026-11-13. On Berlin-Friedrichshain at tau 100 the accelerated iteration converged on one
-    loading and stalled on another that differed from it in the sixteenth digit, and the dual program
-    did not recover it.
+    The accelerated iteration is sensitive to rounding in its least squares, so the stage that finishes
+    it does not depend on the last digits of the loading.
     """
 
     def _problem(self):

@@ -1,12 +1,7 @@
-"""Deposit the digests of the certified flow arrays, so the link to them survives without them.
+"""Deposit the digests of the certified flow arrays in ``results/reproduce/flows.manifest.json``.
 
-The arrays the certificate sweep writes are large and are not tracked. Records in the other sinks name the
-array each was computed against, and that link is what lets a reader tell a record derived from the
-deposited flow from one derived from a re-solve. Without the arrays the check has nothing to compare to,
-so a fresh clone could not run it at all.
-
-This writes the digests alone. They are small, they are tracked, and they let the consistency of every
-derived record be checked on a clone that will never hold the arrays themselves.
+Records in the other sinks name the array each was computed against. The manifest lets the validator check
+that link on a copy that holds the digests without the arrays.
 """
 from __future__ import annotations
 

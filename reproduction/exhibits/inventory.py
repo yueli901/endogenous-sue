@@ -1,16 +1,10 @@
-"""The tie inventory of every deposited certified flow, recomputed under the package's eligibility rule.
+"""The tie inventory of every deposited certified flow, under the package's eligibility rule.
 
-The certificate sweep recorded, with each certified flow, how many destination-link pairs were tied or
-excluded at the returned cost. Until 2026-11-11 that count excluded a foreign centroid's incoming links
-whether or not the data forbid transit, so on a network whose nodes are all zones no link was eligible
-and every inventory read zero. The deposited certificate rows are left as they are, because they are
-the record of that run. This exhibit reads each deposited certified flow back, recomputes the inventory
-from its own cost under the eligibility rule the supports use, and adds the isolation and excess margins,
-so that every statement about ties and margins in the paper is made from this sink and not from the
-superseded fields.
+Each deposited certified flow is read back, and the inventory of tied and excluded destination-link pairs
+is computed from its own cost under the eligibility rule the supports use, with the isolation and excess
+margins beside it. Every statement about ties and margins in the paper is made from this sink.
 
-A row is written only where a certified flow is deposited and its digest matches the certificate
-record, so a flow overwritten since certification cannot be inventoried as if it were the certified one.
+A row is written only where a certified flow is deposited and its digest matches the certificate record.
 """
 from __future__ import annotations
 

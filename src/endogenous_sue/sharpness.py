@@ -9,8 +9,8 @@ than the same ``mu`` on Anaheim, where it costs 11.9. Cross-network grids are th
 
 where ``cbar`` is the demand-weighted mean free-flow origin-destination shortest-path cost: what the
 choice model literally acts on, computable from the data before any equilibrium, and not sensitive to
-one long trip the way the maximum would be. Mean link cost was rejected because it ignores path length,
-and congested cost because it depends on the answer (memory `design_tau_grid_2026_06_10`).
+one long trip the way the maximum would be. Mean link cost ignores path length, and congested cost
+depends on the answer.
 """
 from __future__ import annotations
 

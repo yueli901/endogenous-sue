@@ -1,34 +1,29 @@
 """The full-graph recursive-logit reference: the model without an efficient-support restriction.
 
-Used only as a comparator. It is defined on the cyclic graph, so its value function exists only while the
-spectral radius of the exponential weight matrix stays below one. Where the radius reaches one there is
-nothing to compare against, and that is the point of the comparison.
+It is defined on the cyclic graph, so its value function exists only while the spectral radius of the
+exponential weight matrix stays below one.
 
 The comparator uses the destination rule the supports use, read from the same topology. Where the data
 forbid transit through a foreign centroid, the walk sums, the value function, the loading and the
-spectral screen all exclude the links that enter one, except into the destination itself. A screen that
-counts such walks rejects the comparator for cycles no support admits, which is what the global screen
-of the first submission did on every Berlin network. The global radius is still recorded, as a bound and
-for continuity with the earlier records, under its own name.
+spectral screen all exclude the links that enter one, except into the destination itself. The global
+radius, over every link, is recorded as well, under its own name.
 
 Walk sums, values, choice probabilities and flows are computed exactly, by one sparse LU factorisation
 of ``I - W_d`` per demanded destination: the walk sums from the forward solve, the node visits of the
 demand from the transposed solve of the same factorisation, because the transition matrix is a diagonal
-similarity of ``W_d``. An earlier value iteration gave a node with no admissible continuation toward the
-destination the value of the destination itself, which routed flow into dead ends on every
-transit-blocked network and lost it there without a trace. It survives only as the
-screen's divergence diagnostic, with that defect repaired.
+similarity of ``W_d``. Value iteration serves as the screen's divergence diagnostic.
 
 The equilibrium is a fixed point ``x = L(t(x))``, found by Anderson acceleration of the fixed-point map
-with a safeguard, and polished where needed by L-BFGS-B on the cost-space dual program (proof14,
-Lemma 2), whose gradient is ``t^{-1}(c) - L(c)``. Convergence is judged by the relative flow residual
-of the returned flow, after one re-cost and reload, and by nothing the optimisers say.
+with a safeguard, and polished where needed by L-BFGS-B on the cost-space dual program, whose gradient is
+``t^{-1}(c) - L(c)``. Convergence is judged by the relative flow residual of the returned flow, after one
+re-cost and reload.
 
 Two further quantities serve the consistency comparison. The full-graph gap of a flow is the Beckmann
 divergence between the flow and its own full-graph reloading, which bounds the flow's distance to the
-full-graph equilibrium in the dual metric without any slope constant (Lemma 4b). The entropy gap is the
-flow-weighted divergence of a restricted loading's link choices from the full-graph ones (Lemma 4c).
-The tilted walk-sum constant is the prefactor of the a priori exponential bound (Lemma 4(d)).
+full-graph equilibrium in the dual metric without any slope constant. The entropy gap is the
+flow-weighted divergence of a restricted loading's link choices from the full-graph ones, the quantity of
+the paper's certificate against the full-graph model. The tilted walk-sum constant is the prefactor of
+the a priori exponential bound.
 """
 from __future__ import annotations
 
@@ -55,7 +50,7 @@ from endogenous_sue.subnetwork import active_for_dest, kahn_order
 __all__ = ["DestinationRule", "destination_rule", "spectral_radius", "screen",
            "well_posed_threshold", "value_residuals", "full_graph_loading", "exact_loading",
            "solve_msa", "solve_dual", "solve_fixed_point", "solve_full_graph", "full_graph_gap",
-           "entropy_gap", "flow_distances", "tilted_constant"]
+           "entropy_gap", "entropy_gap_flows", "flow_distances", "tilted_constant"]
 
 
 @dataclass(frozen=True)
@@ -129,8 +124,8 @@ def screen(arrays: NetworkArrays, topo: Topology, od: np.ndarray, cost: np.ndarr
            mu: float) -> dict:
     """The full-graph well-posedness screen at one cost, under the destination rule.
 
-    Three radii. ``radius_global`` is over every link, the screen of the first submission and an upper
-    bound on the others. ``radius_rule`` is the one the theory is stated with: where transit is blocked
+    Three radii. ``radius_global`` is over every link and is an upper bound on the others.
+    ``radius_rule`` is the one the theory is stated with: where transit is blocked
     it is the radius over the links not entering any centroid, which is the radius of every
     destination's matrix at once, because a cycle cannot pass through a centroid that nothing may enter
     and the destination absorbs. Where transit is permitted it is the largest radius over the demanded
@@ -290,7 +285,7 @@ def _destinations(arrays, topo, od, mu, cost):
 
 def exact_loading(arrays: NetworkArrays, topo: Topology, od: np.ndarray, mu: float,
                   cost: np.ndarray):
-    """The full-graph loading at a cost and the surplus ``sum q (1/mu) ln Z`` (proof14, Lemma 2(b)).
+    """The full-graph loading at a cost and the surplus ``sum q (1/mu) ln Z``.
 
     Returns ``(None, inf)`` where the cost lies outside the well-posedness domain.
     """
@@ -460,8 +455,8 @@ def solve_dual(arrays: NetworkArrays, loading, variable: np.ndarray, c0: np.ndar
     ``loading(cost)`` returns the model's link flow at a cost and the surplus ``sum q (1/mu) ln Z``, or
     ``(None, inf)`` outside the model's domain. The surplus is minus the expected cost, so its gradient
     is minus the loading and the program's gradient is ``t^{-1}(c) - L(c)`` on the variable links
-    (constant-cost links are held at their cost): a zero is the model's equilibrium cost (proof14,
-    Lemmas 2 and 4b). The objective is centred at the starting point, because the optimiser's
+    (constant-cost links are held at their cost): a zero is the model's equilibrium cost. The objective
+    is centred at the starting point, because the optimiser's
     relative-reduction stop is taken against ``|f|`` and a value of order 1e7 would stop it at an
     absolute change of 1e-9. The returned flow is the loading at the final cost, not the inverse cost
     map of it, because on a lightly loaded link the cost excess sits below double precision.
@@ -561,12 +556,9 @@ def solve_fixed_point(arrays: NetworkArrays, loading, variable: np.ndarray, x0: 
     point, and if that stops short as well, L-BFGS-B on the dual program starts from the best point
     so far. The returned dictionary names which stage produced the answer.
 
-    The Newton stage was added on 2026-11-13. The unregularised least squares makes the accelerated
-    iteration sensitive to rounding: on Berlin-Friedrichshain at tau 100 it converged in 137 steps
-    on one loading and stalled at 2.7e-3 on another that differs from it by 1e-15, and the dual
-    program, whose surplus is close to piecewise linear at that sharpness, did not recover it in
-    2,000 iterations. A reference whose convergence turns on rounding is not one, and the same
-    solver serves the path-based arm, whose reported time must not include a stage that fails.
+    The Newton stage makes the reference robust to rounding: the unregularised least squares of the
+    accelerated iteration is sensitive to it, and near-linear surpluses at high sharpness slow the dual
+    program. The same solver serves the path-based arm.
     """
     started = time.perf_counter()
 
@@ -677,8 +669,8 @@ def full_graph_gap(arrays: NetworkArrays, topo: Topology, od: np.ndarray, mu: fl
     One exact loading at the flow's own cost. The gap is the Beckmann divergence between the flow and
     that reloading, ``sum_e integral from x_e to w_e of (t_e(z) - t_e(x_e)) dz``, nonnegative, zero
     exactly at the full-graph equilibrium, and an upper bound on the flow's dual suboptimality in the
-    full-graph program (proof14, Lemma 4b). The residual ``x - w`` is what the exponential bound
-    controls. The local slope is the largest cost derivative between the two flows, which Theorem A'
+    full-graph program. The residual ``x - w`` is what the exponential bound controls. The local slope is
+    the largest cost derivative between the two flows, which the certificate against the full-graph model
     needs and which is a quantity of the two computed flows and not of the flow box.
     """
     cost = arrays.cost(x)
@@ -703,9 +695,9 @@ def entropy_gap(arrays: NetworkArrays, topo: Topology, od: np.ndarray, mu: float
     ``support_potential`` induces (the equilibrium potential for the endogenous flow, the free-flow
     potential for the fixed-support one). The gap is ``(1/mu) sum over destinations and nodes of the
     node inflow times the Kullback-Leibler divergence of the restricted link-choice probabilities from
-    the full-graph ones`` (proof14, Lemma 4c). It bounds the Beckmann divergence of ``x`` from the
-    full-graph equilibrium flow, and together with the full-graph gap the product distance between the
-    two equilibria (Theorem A').
+    the full-graph ones``. It bounds the Beckmann divergence of ``x`` from the full-graph equilibrium
+    flow, and together with the full-graph gap the product distance between the two equilibria (the
+    certificate against the full-graph model).
 
     Returns the gap, the number of links on which the restricted model places flow where the full-graph
     model places none (which must be zero under one destination rule, and is recorded so that a
@@ -715,14 +707,47 @@ def entropy_gap(arrays: NetworkArrays, topo: Topology, od: np.ndarray, mu: float
     solved = _destinations(arrays, topo, od, mu, cost)
     if solved is None:
         return dict(gap=None, unsupported=None, worst_node=None)
-    total, unsupported, worst = 0.0, 0, 0.0
-    for item in solved:
+
+    def flows_of(item):
         d = item.d
-        reference = np.zeros(arrays.n_links)
-        reference[item.keep] = item.choice
         active = absorbing(topo, active_for_dest(topo, support_potential[:, d], d), d)
         order = kahn_order(topo, active)
-        v = load_destination(topo, od, mu, cost, d, active, order)
+        return load_destination(topo, od, mu, cost, d, active, order)
+
+    return _divergence_sum(arrays, solved, flows_of, mu)
+
+
+def entropy_gap_flows(arrays: NetworkArrays, topo: Topology, od: np.ndarray, mu: float,
+                      x: np.ndarray, by_destination: np.ndarray) -> dict:
+    """The entropy gap of any flow, in its divergence form, from the flow's split by destination.
+
+    The certificate against the full-graph model holds for any flow whose destination flows deliver
+    the demand at its own cost (the corollary on the certificate for any flow, Section S4), with the
+    gap ``(1/mu)`` times the flow-weighted Kullback-Leibler divergence of the flow's link shares at each
+    node from the full-graph link-choice probabilities at its cost. ``by_destination`` holds those flows,
+    one row per zone, as the path-based solver returns them. For a loading on acyclic supports this is
+    :func:`entropy_gap`. Same returns as that function.
+    """
+    cost = arrays.cost(x)
+    solved = _destinations(arrays, topo, od, mu, cost)
+    if solved is None:
+        return dict(gap=None, unsupported=None, worst_node=None)
+    return _divergence_sum(arrays, solved, lambda item: np.asarray(by_destination[item.d], dtype=float),
+                           mu)
+
+
+def _divergence_sum(arrays: NetworkArrays, solved, flows_of, mu: float) -> dict:
+    """``(1/mu)`` times the sum over destinations and links of ``v_a ln(share_a / P_FG(a))``.
+
+    ``flows_of`` gives the flow towards each solved destination. Each term weighs a link's share of the
+    flow leaving its tail against the full-graph probability of that link there, so the sum over a node
+    is that node's outflow times a divergence.
+    """
+    total, unsupported, worst = 0.0, 0, 0.0
+    for item in solved:
+        reference = np.zeros(arrays.n_links)
+        reference[item.keep] = item.choice
+        v = flows_of(item)
         inflow = np.bincount(arrays.tail, weights=v, minlength=arrays.n_nodes)
         carrying = v > 0.0
         share = v[carrying] / inflow[arrays.tail[carrying]]
@@ -743,9 +768,10 @@ def entropy_gap(arrays: NetworkArrays, topo: Topology, od: np.ndarray, mu: float
 def flow_distances(arrays: NetworkArrays, x: np.ndarray, x_ref: np.ndarray) -> dict:
     """Distances between two flows in flow and in cost, with the reference second.
 
-    ``flow_rel`` is the relative flow difference the manuscript reports. The cost distances are the
-    quantities the theory bounds. The product gap is the sum of cost increment times flow increment, the
-    left side of Theorem A'(c), reported absolutely and relative to the reference total cost.
+    ``flow_rel`` is the relative flow difference. The cost distances are the quantities the theory
+    bounds. The product gap is the sum of cost increment times flow increment, the left side of the
+    certificate against the full-graph model, reported absolutely and relative to the reference total
+    cost.
     """
     c, c_ref = arrays.cost(x), arrays.cost(x_ref)
     dc, dx = c - c_ref, x - x_ref
@@ -761,7 +787,7 @@ def flow_distances(arrays: NetworkArrays, x: np.ndarray, x_ref: np.ndarray) -> d
 
 def tilted_constant(arrays: NetworkArrays, topo: Topology, od: np.ndarray, cost: np.ndarray,
                     nu0: float) -> float:
-    """The walk-sum constant ``K(c, nu0)`` of proof14, Lemma 4(d), at a cost and a lower dispersion.
+    """The walk-sum constant ``K(c, nu0)`` of the a priori bound, at a cost and a lower dispersion.
 
     For each demanded destination the walk sum ``z`` and the length-weighted walk sum ``z~`` from every
     node are two sparse solves with ``I - W_d(c, nu0)``, where ``W_d`` is built over the links the

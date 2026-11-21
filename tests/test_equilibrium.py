@@ -142,8 +142,7 @@ def test_an_unreachable_tolerance_is_reported_rather_than_returned_as_a_result()
     """Phase two returns a flow whether or not it reached the tolerance, so it must say which.
 
     The Krylov solve raises on exhausting its iterations and the averaging fallback has no convergence
-    test at all, and both used to be recorded as converged. A residual is then the best one seen, which
-    is not the quantity a table reports.
+    test at all, so the residual is graded after either.
     """
     net, od = corpus.load("Braess-Example")
     phase1 = solve_phase1(net, od, 1.0)
@@ -170,8 +169,7 @@ def test_the_inclusion_scheme_remembers_supports_without_holding_them():
 
     The scheme recognises a support returning after a long absence, which needs a record of every support
     ever seen. Holding the supports themselves is 139 KiB each on a network with four hundred
-    destinations: at four hundred thousand iterations that is fifty-eight gigabytes, and it killed a run
-    after seven hours while looking, from the outside, exactly like a run that was working.
+    destinations, so the record holds a digest of each.
     """
     from endogenous_sue import witness
     from endogenous_sue.equilibrium import solve_inclusion
@@ -211,9 +209,7 @@ def test_phase_two_stops_on_the_norm_it_is_graded_by():
 def test_phase_two_checkpoints_whatever_stopped_it():
     """A cell that says it is to be continued has to leave something to continue from.
 
-    Phase two used to save state only where the wall clock stopped it. A cell that ran to the solver's
-    own termination and was then graded above tolerance saved nothing, so the resubmit restarted it from
-    the beginning and failed identically -- a loop that made no progress rather than a resume.
+    Phase two saves its best point whatever stopped it, so a resubmitted cell resumes from it.
     """
     net, od = corpus.load("Eastern-Massachusetts")
     settings = Settings(residual_tolerance=1e-16, max_newton_iterations=2)

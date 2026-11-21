@@ -65,4 +65,5 @@ def test_the_exhibit_writes_one_record_with_both_arms_against_the_anchor():
             assert (scratch / "flows" / row[f"{arm}_flow_file"]).is_file()
         assert row["ue_converged"] and row["ue_relative_gap"] <= 1e-6
         assert row["zero_cost_through_links"] == 0
-        assert (scratch / "ue" / "Braess-Example.npz").is_file(), "the anchor was not cached beside the sink"
+        cached = scratch / "ue" / "Braess-Example.npz"
+        assert cached.is_file(), "the anchor was not cached beside the sink"

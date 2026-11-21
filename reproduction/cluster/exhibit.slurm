@@ -1,7 +1,5 @@
 #!/bin/bash
-# The account to charge is not written here: #SBATCH directives are read before any shell runs,
-# so a variable would never expand. Export SBATCH_ACCOUNT before submitting -- sbatch reads it
-# natively -- or pass `sbatch -A <account> ...` on the command line.
+# The account to charge is read by sbatch from SBATCH_ACCOUNT, or given as `sbatch -A <account>`.
 #SBATCH -p icelake
 #SBATCH -t 12:00:00
 #SBATCH --nodes=1
@@ -46,7 +44,7 @@ source reproduction/cluster/env.sh
 echo "  ok data $(ls "$ENDOGENOUS_SUE_DATA" | wc -l) network directories"
 python -c "import numpy, scipy; print('  ok python', numpy.__version__, scipy.__version__)" || exit 1
 python -c "import numba; print('  ok numba', numba.__version__)" \
-    || echo "  WARNING: no numba, the compiled kernels degrade to Python and every time below is wrong"
+    || echo "  WARNING: no numba, the kernels run as pure Python and the times below are not comparable"
 
 declared=$(python reproduction/tools/cells.py "$EXHIBIT" --count)
 read -r NETWORK MU < <(python reproduction/tools/cells.py "$EXHIBIT" "$SLURM_ARRAY_TASK_ID")

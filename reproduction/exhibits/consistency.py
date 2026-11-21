@@ -1,26 +1,25 @@
 """The consistency comparison: every model on one cell, measured against the same two anchors.
 
-Five arms per cell, each timed on the same machine (`manuscript/revision0/PLAN.md`, section 2.3).
-The fixed-support equilibrium of common practice, built once from free-flow costs. The endogenous
-support's practical route, support identification plus one polish, with the strict certificate test and
-the margins at its cost. The endogenous support's exact route, read from the tau-keyed certificate sink
-where that sweep has deposited it. Path-based logit on a fixed set of k shortest paths, where the pair
-count admits generating one. And the full-graph recursive-logit equilibrium, the arbiter, where the
+Five arms per cell, each timed on the same machine. The fixed-support equilibrium of common practice,
+built once from free-flow costs. The endogenous support's practical route, support identification plus
+one polish, with the strict certificate test and the margins at its cost. The endogenous support's exact
+route, read from the tau-keyed certificate sink. Path-based logit on a fixed set of k shortest paths,
+where the pair count admits generating one. And the full-graph recursive-logit equilibrium, where the
 destination-rule screen admits it at the practical route's cost.
 
-Two anchors. The full-graph equilibrium, to which the endogenous support should converge exponentially
-in the sharpness (proof14, Theorem A) while the free-flow support should not (Theorem D). And the
-deterministic equilibrium, to which the endogenous support converges (Theorem C) and the free-flow
-support does not when it excludes a link the deterministic flow uses (Theorem D), solved once per
-network and kept beside the results.
+Two anchors. The full-graph equilibrium, to which the endogenous support converges exponentially in the
+sharpness (exponential consistency) while the free-flow support need not (the exclusion error of the
+free-flow support). And the deterministic equilibrium, which the endogenous support approaches as the
+sharpness grows and the free-flow support misses when it excludes a link the deterministic flow uses,
+solved once per network and kept beside the results.
 
 Every arm reports its own gap, the Beckmann divergence between its flow and its own reloading on its
 own choice structure, zero at that model's equilibrium, so that the arms are compared at one accuracy.
-Every arm's full-graph gap and entropy gap (Theorem A') are reported where the full graph is defined,
-with the product gap they bound once the full graph has been solved.
+Every arm's full-graph gap and entropy gap (the certificate against the full-graph model) are reported
+where the full graph is defined, with the product gap they bound once the full graph has been solved.
 
-Where the full-graph model is ill posed at a cell, that is recorded, and the arms are still compared
-with each other and with the deterministic anchor.
+Where the full-graph model is ill posed at a cell, that is recorded, and the arms are compared with each
+other and with the deterministic anchor.
 """
 from __future__ import annotations
 
@@ -68,7 +67,7 @@ from reproduction.exhibits.comparator import (
 )
 from reproduction.exhibits.deterministic import cached_ue
 from reproduction.exhibits.pathbased import beckmann_divergence, cached_paths, solve_pathbased
-from reproduction.exhibits.records import RESULTS, Exhibit, load_records
+from reproduction.exhibits.records import RESULTS, Exhibit, load_records, warm_kernels
 
 FLOWS = RESULTS / "flows"
 
@@ -162,8 +161,11 @@ def main(argv=None):
             paths = cached_paths(net, od, arrays, topo, name, exhibit.cache_root, k=k)
             report_network(f"{paths.n_paths} paths for {paths.pairs.shape[0]} pairs, "
                            f"generated in {paths.generation_seconds:.1f} s")
+        pending = exhibit.dispersions_for(name)
+        warmed = bool(pending) and warm_kernels(net, od, pending[0], exhibit.settings,
+                                                deadline=exhibit.deadline)
 
-        for mu in exhibit.dispersions_for(name):
+        for mu in pending:
             if exhibit.out_of_time():
                 exhibit.to_be_continued(name, mu)
                 continue
@@ -176,9 +178,9 @@ def main(argv=None):
                 n_nodes=arrays.n_nodes, n_zones=arrays.n_zones, n_links=arrays.n_links,
                 demanded_pairs=demanded_pairs, comparator_revision=COMPARATOR_REVISION,
                 ue_relative_gap=ue["relative_gap"], ue_source=ue["source"],
-                ue_cut_transit=ue["cut_transit"])
+                ue_cut_transit=ue["cut_transit"], kernels_warmed=warmed)
 
-            # M0: the fixed free-flow support.
+            # The fixed free-flow support.
             try:
                 report("fixed support")
                 fixed_started = time.perf_counter()
@@ -200,7 +202,7 @@ def main(argv=None):
                           fixed_own_gap=_own_gap_on_support(arrays, topo, od, mu, x0,
                                                             free_flow_potential))
 
-            # M1: the practical endogenous route.
+            # The practical endogenous route.
             try:
                 report("practical route: support identification and polish")
                 practical_started = time.perf_counter()
@@ -251,7 +253,7 @@ def main(argv=None):
                    if key in ("n_tied_pairs", "n_tied_links", "n_excluded")})
             record.update(_prefixed("practical_vs_fixed", flow_distances(arrays, x1, x0)))
 
-            # M2: the exact route, where the tau-keyed certificate sweep has deposited it.
+            # The exact route, from the tau-keyed certificate sweep.
             x2, certificate = certified_flow(name, tau, sink="certificate_tau", grid="tau")
             if x2 is not None:
                 record.update(exact_available=True, exact_kind=certificate.get("kind"),
@@ -263,7 +265,7 @@ def main(argv=None):
             else:
                 record.update(exact_available=False)
 
-            # M3: path-based logit on the fixed k-shortest set.
+            # Path-based logit on the fixed k-shortest set.
             x3 = None
             if paths is not None:
                 report(f"path-based logit, k={k}")

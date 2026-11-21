@@ -1,8 +1,7 @@
 """Shared test helpers.
 
 The benchmark networks are not part of the repository, so on a fresh checkout the tests that need them
-cannot run. They skip with an actionable message rather than failing: a wall of tracebacks on a first
-clone says the package is broken when in fact one setup step has not been taken.
+skip with a message saying how to fetch them.
 """
 from __future__ import annotations
 

@@ -1,7 +1,5 @@
 #!/bin/bash
-# The account to charge is not written here: #SBATCH directives are read before any shell runs,
-# so a variable would never expand. Export SBATCH_ACCOUNT before submitting -- sbatch reads it
-# natively -- or pass `sbatch -A <account> ...` on the command line.
+# The account to charge is read by sbatch from SBATCH_ACCOUNT, or given as `sbatch -A <account>`.
 #SBATCH -p icelake
 #SBATCH -t 04:00:00
 #SBATCH --nodes=1
@@ -14,7 +12,7 @@
 set -euo pipefail
 
 # The five-node witness. One job: it is a fixed synthetic network with its own dispersion grid, so it
-# declares no corpus cells and takes no --networks. It enumerates the potential orderings and, separately,
+# declares no network cells and takes no --networks. It enumerates the potential orderings and, separately,
 # every non-empty link subset, and fails if the two enumerations disagree.
 
 cd "${ENDOGENOUS_SUE_ROOT:-$SLURM_SUBMIT_DIR}" || {

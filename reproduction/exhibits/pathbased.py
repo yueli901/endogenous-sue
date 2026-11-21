@@ -1,10 +1,13 @@
 """Path-based logit SUE with a k-shortest-path choice set: the field's other practice model.
 
-The Associate Editor named it as the benchmark the first submission lacked. It is run here as what it
-is in practice: a choice set of the k shortest simple paths per demanded pair, generated once at
-free-flow cost under the destination rule and never regenerated, and Fisk's path-logit equilibrium on
-that set. The set is a restriction of the same kind as the efficient subnetwork (paths it never
-generated carry no flow), so the model is reported as a comparator and not as a truth.
+A choice set of the k shortest simple paths per demanded pair, generated once at free-flow cost under the
+destination rule, and Fisk's path-logit equilibrium on that set. The set is a restriction of the same
+kind as the efficient subnetwork (paths it never generated carry no flow), so the model is a comparator.
+
+The same module runs the arm whose route set responds to congestion, by column generation
+(:func:`solve_pathbased_cg`): from each pair's free-flow shortest path, each round solves the logit
+equilibrium on the set and adds each pair's shortest path at the round's cost when it is new, until a
+round adds none.
 
 Generation uses Yen's algorithm as networkx implements it, on a simple directed graph. Where the data
 carry parallel links between one pair of nodes the cheapest at free flow represents the pair and the
@@ -29,6 +32,8 @@ import numpy as np
 from scipy.sparse import csr_matrix
 
 from endogenous_sue.config import (
+    COST_MINIMAL_TOLERANCE,
+    PATHBASED_CG_MAX_ROUNDS,
     PATHBASED_CONTINUATION_HALVINGS,
     PATHBASED_K,
     PATHBASED_MAX_ITERATIONS,
@@ -37,10 +42,12 @@ from endogenous_sue.config import (
 )
 from endogenous_sue.costs import bpr_integral
 from endogenous_sue.network import NetworkArrays, Topology
+from endogenous_sue.shortestpath import potentials
 from reproduction.exhibits.comparator import destination_rule
 
 __all__ = ["PathSet", "generate_paths", "load_paths", "save_paths", "cached_paths",
-           "solve_pathbased", "beckmann_divergence", "network_digest"]
+           "solve_pathbased", "beckmann_divergence", "network_digest", "demanded_pairs",
+           "shortest_path_set", "solve_pathbased_cg"]
 
 
 @dataclass(frozen=True)
@@ -255,10 +262,9 @@ def solve_pathbased(arrays: NetworkArrays, od: np.ndarray, mu: float, paths: Pat
                     x0: np.ndarray | None = None) -> dict:
     """Fisk's path-logit equilibrium on the fixed set, by its cost-space dual program.
 
-    The program is the one of proof14, Lemma 4b, with the path log-sum-exp as the surplus; its
-    gradient is ``t^{-1}(c)`` minus the logit loading on the set, so its minimiser is the equilibrium
-    cost. Averaging with a constant step was tried first and stalled at a relative gap of 1e-3 on Sioux
-    Falls at tau = 10. Returns the link flow, the path flows, the per-destination link
+    The program is the cost-space program of the full graph with the path log-sum-exp as the surplus;
+    its gradient is ``t^{-1}(c)`` minus the logit loading on the set, so its minimiser is the equilibrium
+    cost. Returns the link flow, the path flows, the per-destination link
     flows (for the entropy gap), the own gap of the returned flow, a status judged by the relative flow
     residual at the returned point, the iteration count, the final relative residual and the wall
     time. The fixed point is found by ``comparator.solve_fixed_point``, and by :func:`_continued`
@@ -292,4 +298,127 @@ def solve_pathbased(arrays: NetworkArrays, od: np.ndarray, mu: float, paths: Pat
     return dict(x=x, h=h, by_destination=by_destination,
                 own_gap=beckmann_divergence(arrays, x, y), status=solved["status"],
                 stage=solved["stage"], iterations=solved["iterations"], gap=solved["gap"],
+                seconds=time.perf_counter() - started)
+
+
+def demanded_pairs(od: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The demanded origin-destination pairs and their demand, destination by destination."""
+    pairs, demand = [], []
+    for d in range(od.shape[1]):
+        for o in np.flatnonzero(od[:, d] > 0.0):
+            pairs.append((int(o), int(d)))
+            demand.append(float(od[o, d]))
+    return np.asarray(pairs, dtype=np.int64).reshape(-1, 2), np.asarray(demand, dtype=float)
+
+
+def _successors(arrays: NetworkArrays, column: np.ndarray, cost: np.ndarray,
+                allowed: np.ndarray) -> np.ndarray:
+    """For each node, one link that starts a shortest path to the destination, or -1.
+
+    Among the links on a shortest path from a node (zero slack against the potentials, to the tolerance
+    the deterministic anchor uses), the one of smallest slack, the lowest index breaking a tie, so that
+    the path a round adds does not depend on the order of the data.
+    """
+    tail, head = arrays.tail, arrays.head
+    at_tail, at_head = column[tail], column[head]
+    finite = allowed & np.isfinite(at_tail) & np.isfinite(at_head)
+    slack = np.full(arrays.n_links, np.inf)
+    np.subtract(at_tail, cost + at_head, out=slack, where=finite)
+    tight = finite & (np.abs(slack) <= COST_MINIMAL_TOLERANCE * np.maximum(1.0, np.abs(at_tail)))
+    links = np.flatnonzero(tight)
+    links = links[np.lexsort((links, np.abs(slack[links]), tail[links]))]
+    first = np.ones(links.size, dtype=bool)
+    first[1:] = tail[links][1:] != tail[links][:-1]
+    successor = np.full(arrays.n_nodes, -1, dtype=np.int64)
+    successor[tail[links[first]]] = links[first]
+    return successor
+
+
+def _follow(successor: np.ndarray, head: np.ndarray, origin: int, d: int) -> np.ndarray | None:
+    """The links from ``origin`` to ``d`` along the successor links, or ``None`` if they never reach it."""
+    path, node = [], origin
+    for _ in range(successor.shape[0]):
+        if node == d:
+            return np.asarray(path, dtype=np.int64)
+        e = successor[node]
+        if e < 0:
+            return None
+        path.append(int(e))
+        node = int(head[e])
+    return None
+
+
+def shortest_path_set(arrays: NetworkArrays, topo: Topology, cost: np.ndarray,
+                      pairs: np.ndarray) -> list:
+    """One shortest path per pair at ``cost`` under the destination rule, as arrays of link indices."""
+    potential = potentials(topo, np.asarray(cost, dtype=float))
+    rule = destination_rule(topo)
+    found = [None] * pairs.shape[0]
+    for d in np.unique(pairs[:, 1]):
+        successor = _successors(arrays, potential[:, d], cost, rule.allowed(int(d)))
+        for index in np.flatnonzero(pairs[:, 1] == d):
+            found[index] = _follow(successor, arrays.head, int(pairs[index, 0]), int(d))
+    return found
+
+
+def _path_set(pairs: np.ndarray, demand: np.ndarray, routes: list) -> PathSet:
+    """A path set from the routes of each pair, in the order they were found."""
+    path_pair, offsets, links = [], [0], []
+    for index, found in enumerate(routes):
+        for route in found:
+            path_pair.append(index)
+            links.extend(route)
+            offsets.append(len(links))
+    return PathSet(k=0, pairs=pairs, demand=demand, path_pair=np.asarray(path_pair, dtype=np.int64),
+                   offsets=np.asarray(offsets, dtype=np.int64), links=np.asarray(links, dtype=np.int64),
+                   dropped_parallel=0, generation_seconds=0.0)
+
+
+def solve_pathbased_cg(arrays: NetworkArrays, topo: Topology, od: np.ndarray, mu: float,
+                       max_rounds: int = PATHBASED_CG_MAX_ROUNDS,
+                       relative_gap: float = PATHBASED_RELATIVE_GAP, progress=None) -> dict:
+    """Path-based logit whose route set grows by column generation, to the fixed-set arm's tolerance.
+
+    The set starts with each demanded pair's free-flow shortest path under the destination rule. Each
+    round solves the logit equilibrium on the set with :func:`solve_pathbased`, started at the previous
+    round's flow, and adds each pair's shortest path at the round's cost when the set does not hold it.
+    The arm stops at the first round that adds no path, the column-generation fixed point, where the set
+    holds a shortest path of every pair at the equilibrium cost. At the round limit it stops short, and
+    its status says so. No path is removed. Returns what :func:`solve_pathbased` returns for the last
+    round, the round count and history, the size of the set and the total wall time.
+    """
+    started = time.perf_counter()
+    pairs, demand = demanded_pairs(od)
+    first = shortest_path_set(arrays, topo, arrays.fft, pairs)
+    if any(route is None for route in first):
+        raise RuntimeError("a demanded pair has no route under the destination rule")
+    routes = [[tuple(route)] for route in first]
+    held = [{tuple(route)} for route in first]
+    history, x, stopped_on = [], None, "round limit"
+    for count in range(1, max_rounds + 1):
+        paths = _path_set(pairs, demand, routes)
+        solved = solve_pathbased(arrays, od, mu, paths, relative_gap=relative_gap, x0=x)
+        x = solved["x"]
+        added = 0
+        for index, route in enumerate(shortest_path_set(arrays, topo, arrays.cost(x), pairs)):
+            if route is None:
+                continue
+            key = tuple(route)
+            if key not in held[index]:
+                held[index].add(key)
+                routes[index].append(key)
+                added += 1
+        history.append(dict(round=count, paths=paths.n_paths, added=added, status=solved["status"],
+                            gap=solved["gap"], seconds=solved["seconds"]))
+        if progress is not None:
+            progress(f"column generation round {count}: {paths.n_paths} paths, {added} added, "
+                     f"solve {solved['status']} at relative gap {solved['gap']:.2e}")
+        if added == 0:
+            stopped_on = "no new path"
+            break
+    per_pair = paths.paths_per_pair()
+    status = solved["status"] if stopped_on == "no new path" else "limit"
+    return dict(solved, status=status, rounds=len(history), stopped_on=stopped_on,
+                n_paths=paths.n_paths, paths_per_pair_mean=float(per_pair.mean()),
+                paths_per_pair_max=int(per_pair.max()), history=history,
                 seconds=time.perf_counter() - started)

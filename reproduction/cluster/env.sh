@@ -10,12 +10,11 @@ export ENDOGENOUS_SUE_DATA="${ENDOGENOUS_SUE_DATA:-$HPCWORK/data/TransportationN
 
 # The Python environment. ENDOGENOUS_SUE_ENV_PREFIX names it outright, which is needed where it lives
 # outside HPCWORK, as it does when HPCWORK is a project directory inside a shared scratch area. A prefix
-# holding pyvenv.cfg is a virtualenv and is activated by its own script (CSD3's environment is a
-# virtualenv over the system Python, and `conda activate` refuses it). Otherwise conda, under the home
+# holding pyvenv.cfg is a virtualenv and is activated by its own script. Otherwise conda, under the home
 # directory or the scratch directory, by prefix or by name; and with no conda, a module plus a
 # virtualenv beside the checkout. Activation scripts read unset variables, so nounset is lifted around
 # them and restored after.
-ENV_NAME=${ENDOGENOUS_SUE_ENV:-myenv}
+ENV_NAME=${ENDOGENOUS_SUE_ENV:-endogenous-sue}
 PREFIX=${ENDOGENOUS_SUE_ENV_PREFIX:-}
 CONDA_BASE=""
 for base in "${ENDOGENOUS_SUE_CONDA:-}" "$HOME/miniconda3" "$HPCWORK/miniconda3"; do
@@ -35,9 +34,8 @@ fi
 set -u
 echo "  python $(command -v python)"
 
-# The shipped tree, not whatever an earlier editable install of the package points at. The exhibits put
-# the checkout on sys.path themselves, but one-line python calls in the job scripts do not, and a stale
-# install imported in their place answers with an older declaration.
+# The checkout's own tree, ahead of any installed copy of the package, for the one-line python calls in
+# the job scripts.
 export PYTHONPATH="$(pwd)/src:$(pwd)${PYTHONPATH:+:$PYTHONPATH}"
 
 mkdir -p logs "$HPCWORK/checkpoints" results/reproduce

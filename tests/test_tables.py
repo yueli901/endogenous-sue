@@ -2,7 +2,7 @@
 
 Three kinds of cell are not one: a distance of exactly zero (the reference solve returned the flow it
 was started at), an arm that stopped before its tolerance, and a threshold read off a grid on which
-some cell carries no verdict. Each once printed as an ordinary number, or as "none".
+some cell carries no verdict.
 """
 from __future__ import annotations
 
@@ -123,8 +123,8 @@ class BoundCountTest(unittest.TestCase):
 
     def test_the_bound_is_the_entropy_gap_alone(self):
         record = dict(network=NETWORK, tau=SHARPEST, mu=1.0, full_status="converged")
-        # Below twice the two gaps together, which was the bound until 2026-11-16, and above the
-        # entropy gap: the bound as the paper now states it fails here and is counted as failing.
+        # Below twice the two gaps together and above the entropy gap: the bound is the entropy gap
+        # alone, so it fails here and is counted as failing.
         record.update(self._bound("fixed", 1.0, 0.5, 0.8, 0.2))
         record.update(self._bound("practical", 1.0, 0.5, 0.4, 0.1))
         text = _printed(build_tables.gap_certificate, consistency=[record])
@@ -155,10 +155,30 @@ class TimingTableTest(unittest.TestCase):
         record = dict(network=NETWORK, tau=float(TAU_DEFAULT), mu=1.0, fixed_seconds=1.0,
                       practical_seconds=2.0, pathbased_seconds=3.0, pathbased_status="limit",
                       pathbased_gap=5.3e-5, full_seconds=4.0, full_status="converged")
-        cells = _cells(_line(_printed(build_tables.timing_arms, consistency=[record]),
+        generated = dict(network=NETWORK, tau=float(TAU_DEFAULT), mu=1.0, cg_seconds=6.0, cg_status="limit")
+        cells = _cells(_line(_printed(build_tables.timing_arms, consistency=[record],
+                                      pathbased_cg=[generated]),
                              build_tables.display(NETWORK), "&"))
         self.assertTrue(cells[5].endswith(STOPPED_SHORT), cells)
-        self.assertEqual(cells[6], "$4$")
+        self.assertTrue(cells[6].startswith("$6$") and cells[6].endswith(STOPPED_SHORT), cells)
+        self.assertEqual(cells[7], "$4$")
+
+    def test_the_free_flow_time_is_the_budget_traces_after_the_compilation(self):
+        """The consistency task timed the free-flow solve first, with the compilation of the kernels
+        inside it, so the timing tables read that time from the budget trace's warm row, and print
+        n.r. where there is none."""
+        record = dict(network=NETWORK, tau=float(TAU_DEFAULT), mu=1.0, fixed_seconds=0.655,
+                      practical_seconds=2.0)
+        warm = dict(network=NETWORK, tau=float(TAU_DEFAULT), mu=1.0, fixed_seconds=0.05,
+                    kernels_warmed=True)
+        table = build_tables.timing_arms
+        cells = _cells(_line(_printed(table, consistency=[record], budget_trace=[warm]),
+                             build_tables.display(NETWORK), "&"))
+        self.assertEqual(cells[1], "$0.05$")
+        cold = dict(warm, kernels_warmed=None)
+        cells = _cells(_line(_printed(table, consistency=[record], budget_trace=[cold]),
+                             build_tables.display(NETWORK), "&"))
+        self.assertEqual(cells[1], "n.r.")
 
     def test_an_exact_cell_that_ran_out_its_budget_reads_unresolved_and_not_unrun(self):
         record = dict(network=NETWORK, tau=float(TAU_DEFAULT), mu=1.0, fixed_seconds=1.0,
@@ -194,11 +214,12 @@ def _all(kind, tied=5, persistent=0):
 
 
 class RegimeTableTest(unittest.TestCase):
-    """Columns 6 to 9 of a row: strict at, tied there, persistent there, strict and tie-free from."""
+    """Columns 7 to 10 of a row: strict at, tied there, persistent there, strict and tie-free from.
+    Column 6 is the floor of the free-flow support's gap."""
 
     def _row(self, rows):
         text = _printed(build_tables.regime_table, regimes=rows)
-        return _cells(_line(text, build_tables.display(NETWORK), "&"))[6:10], text
+        return _cells(_line(text, build_tables.display(NETWORK), "&"))[7:11], text
 
     def test_a_strict_cell_with_ties_is_shown_as_strict_with_its_counts_and_is_not_tie_free(self):
         verdicts = _all("relaxed")
@@ -264,10 +285,10 @@ class ValidatorTest(unittest.TestCase):
     def test_where_no_table_marks_the_arm_a_record_whose_arm_stopped_short_did_not_converge(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            _, notes = check_convergence("full_graph", [dict(network=NETWORK, mu=1.0,
-                                                             full_graph_status="limit")])
+            _, notes = check_convergence("convergence", [dict(network=NETWORK, mu=1.0,
+                                                              pathbased_status="limit")])
         self.assertEqual(len(notes), 1)
-        self.assertIn(f"{NETWORK} mu=1.0 (full_graph limit)", notes[0])
+        self.assertIn(f"{NETWORK} mu=1.0 (pathbased limit)", notes[0])
         self.assertNotIn("comparison arm", out.getvalue())
 
     def test_a_cell_is_named_by_the_grid_its_sink_is_declared_on(self):
@@ -348,19 +369,48 @@ class PathBasedCountsTest(unittest.TestCase):
             self.assertIn(rf"\newcommand{{\{name}}}{{{value}}}", text)
 
 
-class MainTextTablesTest(unittest.TestCase):
-    """The main text's two abridged tables read the rows of the full ones."""
+class CertifiedCountsTest(unittest.TestCase):
+    """The certified counts take the certified equilibrium only where the exact route certified one."""
 
-    def test_the_cost_table_is_the_timing_table_without_the_exact_route(self):
-        record = _consistency(tau=float(TAU_DEFAULT), fixed_seconds=0.5, practical_seconds=2.0,
-                              exact_seconds=4000.0, pathbased_generation_seconds=3.0,
-                              pathbased_seconds=0.7, pathbased_status="converged", full_seconds=0.9)
-        full = _cells(_line(_printed(build_tables.timing_arms, consistency=[record]),
+    def test_a_cell_without_a_certified_flow_is_left_out_and_not_stood_in_for(self):
+        def cell(tau, exact, fixed=0.5, practical=0.01, full_status="converged"):
+            values = dict(tau=float(tau), practical_vs_ue_cost_rel=practical, fixed_vs_ue_cost_rel=fixed,
+                          practical_vs_full_cost_rel=practical, fixed_vs_full_cost_rel=fixed,
+                          full_status=full_status, exact_available=exact is not None)
+            if exact is not None:
+                values.update(exact_vs_ue_cost_rel=exact, exact_vs_full_cost_rel=exact)
+            return _consistency(**values)
+        rows = [cell(TAU_GRID[0], 0.1), cell(TAU_GRID[1], 0.7), cell(TAU_GRID[2], None),
+                cell(TAU_GRID[3], 0.2, full_status="limit")]
+        text = _printed(build_tables.headlines, consistency=rows)
+        for name, value in (("NUEEXACTCELLS", 3), ("NUEEXACTCLOSER", 2), ("NFGEXACTCELLS", 2),
+                            ("NFGEXACTCLOSER", 1), ("NUECERTCLOSER", 3), ("NUECERTFLOWS", 3)):
+            self.assertIn(rf"\newcommand{{\{name}}}{{{value}}}", text)
+
+
+class MainTextTablesTest(unittest.TestCase):
+    """The main text's regime table reads the rows of the full one."""
+
+    def test_the_gap_floor_is_the_restricted_equilibriums_gap_where_its_solve_converged(self):
+        """The floor of the free-flow support's relative gap, read from the restricted solve's row
+        filed under the sharpest grid value, in both regime tables, and n.r. where that solve did not
+        converge."""
+        rows = [dict(network=NETWORK, tau=float(tau), mu=1.0, ue_isolation_margin=0.0, ue_tied_pairs=0,
+                     ue_persistent_tied_pairs=0, free_flow_excluded_share=0.05,
+                     strict_certified_taus=[float(TAU_GRID[-1])], certified=True)
+                for tau in TAU_GRID]
+        restricted = dict(network=NETWORK, tau=float(TAU_GRID[-1]), mu=1.0, restricted_converged=True,
+                          restricted_gap_to_ue=0.077, restricted_relative_gap=9e-7)
+        main = _cells(_line(_printed(build_tables.regimes_main, regimes=rows, restricted_ue=[restricted]),
                             build_tables.display(NETWORK), "&"))
-        short = _cells(_line(_printed(build_tables.cost_table, consistency=[record]),
-                             build_tables.display(NETWORK), "&"))
-        self.assertEqual(short, full[:3] + [full[7]] + full[4:7])
-        self.assertNotIn(full[3], short)
+        full = _cells(_line(_printed(build_tables.regime_table, regimes=rows, restricted_ue=[restricted]),
+                            build_tables.display(NETWORK), "&"))
+        self.assertEqual(main[5], r"7.70\%")
+        self.assertEqual(full[6], r"7.70\%")
+        unsolved = dict(restricted, restricted_converged=False)
+        main = _cells(_line(_printed(build_tables.regimes_main, regimes=rows, restricted_ue=[unsolved]),
+                            build_tables.display(NETWORK), "&"))
+        self.assertEqual(main[5], "n.r.")
 
     def test_the_strict_column_is_the_start_of_an_unbroken_run_to_the_sharp_end(self):
         def rows(strict, certified=None):
@@ -372,21 +422,21 @@ class MainTextTablesTest(unittest.TestCase):
         top, below, low = float(TAU_GRID[-1]), float(TAU_GRID[-2]), float(TAU_GRID[0])
         cells = _cells(_line(_printed(build_tables.regimes_main, regimes=rows([below, top])),
                              build_tables.display(NETWORK), "&"))
-        self.assertEqual(cells[1:5], ["$0$", "9", "9", r"5.00\%"])
-        self.assertEqual(cells[5:], [f"{below:g}", "9", "9"])
+        self.assertEqual(cells[1:6], ["$0$", "9", "9", r"5.00\%", "n.r."])
+        self.assertEqual(cells[6:], [f"{below:g}", "9", "9"])
         # A strict cell under a relaxed one does not start the regime.
         cells = _cells(_line(_printed(build_tables.regimes_main, regimes=rows([low, top])),
                              build_tables.display(NETWORK), "&"))
-        self.assertEqual(cells[5], f"{top:g}")
+        self.assertEqual(cells[6], f"{top:g}")
         # No strict cell at the sharp end: the regime starts beyond the grid.
         cells = _cells(_line(_printed(build_tables.regimes_main, regimes=rows([low])),
                              build_tables.display(NETWORK), "&"))
-        self.assertEqual(cells[5:], [f"$>{top:g}$", "---", "---"])
+        self.assertEqual(cells[6:], [f"$>{top:g}$", "---", "---"])
         # A cell without a verdict below the first strict one puts a star on it.
         cells = _cells(_line(_printed(build_tables.regimes_main,
                                       regimes=rows([top], certified=set(TAU_GRID[1:]))),
                              build_tables.display(NETWORK), "&"))
-        self.assertEqual(cells[5], f"{top:g}" + STAR)
+        self.assertEqual(cells[6], f"{top:g}" + STAR)
 
 
 class ScaleTableTest(unittest.TestCase):
@@ -434,7 +484,6 @@ class TraceTableTest(unittest.TestCase):
         self.assertIn(r"\newcommand{\TRACENEARITER}{40}", text)
         self.assertIn(r"\newcommand{\TRACELATERLO}{0.095}", text)
         self.assertIn(r"\newcommand{\TRACELATERHI}{0.11}", text)
-        self.assertIn("within a factor of 2 of the settled gap: yes", text)
         lines = text.splitlines()
         # Each state is named once, across the table, and its rows follow without the name.
         for name in (ARM_NAME["fixed"], build_tables.TRACE_STOPPED, build_tables.TRACE_RETURNED):
@@ -461,9 +510,8 @@ class TraceTableTest(unittest.TestCase):
         self.assertEqual(text.count(STOPPED_SHORT + " &"), 1)
         self.assertIn("at iteration(s) [20]", text)
 
-    def test_no_stage_near_the_settled_gap_early_enough_is_said(self):
+    def test_no_stage_near_the_settled_gap_emits_no_near_macro(self):
         text = _printed(build_tables.trace_table, **self._rows([0.1, 0.05, 0.03]))
-        self.assertIn("within a factor of 2 of the settled gap: NO", text)
         self.assertNotIn("TRACENEARITER", text)
 
     @staticmethod
@@ -478,7 +526,6 @@ class TraceTableTest(unittest.TestCase):
     def test_a_cell_traced_to_its_own_stop_is_read_against_its_last_stage_under_its_own_names(self):
         text = _printed(build_tables.trace_table,
                         scale_trace=[self._own_stop([0.1, 0.05, 0.0011, 0.00095])], scale=[])
-        self.assertIn(r"\multicolumn{7}{l}{Chicago-Sketch at $\tau=200$}", text)
         self.assertIn(r"\newcommand{\TRACECHIBELOWITER}{20}", text)
         self.assertIn(r"\newcommand{\TRACECHINEARITER}{40}", text)
         self.assertIn(r"\newcommand{\TRACECHISETTLEDITER}{80}", text)
@@ -486,9 +533,38 @@ class TraceTableTest(unittest.TestCase):
         # The scale cell's names are left to the scale cell.
         self.assertNotIn(r"\newcommand{\TRACENEARITER}", text)
         self.assertNotIn(r"\newcommand{\NTRACESTAGES}", text)
-        # The last stage is the returned flow, named once as such, and its distance is absent.
+        # The last stage is the returned flow, named once as such. No stage has a distance, so the
+        # distance column is left out rather than printed as n.r. on every row.
         self.assertEqual(sum(build_tables.TRACE_RETURNED in line for line in text.splitlines()), 1)
-        self.assertIn("n.r.", text)
+        self.assertNotIn("n.r.", text)
+        self.assertNotIn("distance", text)
+        self.assertTrue(_line(text, build_tables.TRACE_RETURNED).startswith(r"\multicolumn{6}{l}{"))
+        self.assertEqual({len(_cells(line)) for line in text.splitlines() if " & " in line}, {6})
+
+    def test_each_traced_cell_is_a_table_of_its_own(self):
+        scale_cell = self._rows([0.1, 0.05, 0.001])
+        own = self._own_stop([0.1, 0.05, 0.0011, 0.00095])
+        sinks = dict(scale_trace=scale_cell["scale_trace"] + [own], scale=scale_cell["scale"])
+        one = _printed(lambda: build_tables.trace_table(NETWORK), **sinks)
+        other = _printed(lambda: build_tables.trace_table("Chicago-Sketch"), **sinks)
+        both = _printed(build_tables.trace_table, **sinks)
+        self.assertNotIn("TRACECHI", one)
+        self.assertIn(r"\newcommand{\TRACEBELOWITER}{20}", one)
+        self.assertIn(r"\newcommand{\TRACECHIBELOWITER}{20}", other)
+        self.assertNotIn(r"\newcommand{\TRACEBELOWITER}", other)
+        # Alone, a cell is not named across its own table: the caption names it.
+        self.assertNotIn(" at $\\tau=", one + other)
+        # Each body opens with its own header, after which the splice takes the rows.
+        for text, width in ((one, 7), (other, 6)):
+            self.assertTrue(text.startswith("iterations & "))
+            self.assertEqual(len(_cells(text.splitlines()[0])), width)
+        # Printed together, each cell has its header and its name.
+        self.assertEqual(sum(line.startswith("iterations & ") for line in both.splitlines()), 2)
+        self.assertIn(r"\multicolumn{6}{l}{Chicago-Sketch at $\tau=200$}", both)
+        self.assertEqual(build_tables.TRACE_TABLES, {"trace": build_tables.SCALE_CELLS[0][0],
+                                                     "trace_chi": "Chicago-Sketch"})
+        for name in build_tables.TRACE_TABLES:
+            self.assertIn(name, build_tables.TABLES)
 
     def test_a_cell_without_a_declared_prefix_emits_no_macro(self):
         trace = dict(self._own_stop([0.1, 0.05, 0.001]), network="Anaheim")
@@ -669,6 +745,69 @@ class ExactAgainstPracticalTest(unittest.TestCase):
         self.assertIn(r"\newcommand{\NEXACTPAIREDRELAXED}{3}", text)
         self.assertIn(r"\newcommand{\EXACTPRACTSTRICTMAX}{" + build_tables._bare(2e-4) + "}", text)
         self.assertIn(r"\newcommand{\EXACTPRACTRELAXEDMED}{" + build_tables._bare(0.003) + "}", text)
+
+
+class CertifiedWitnessTest(unittest.TestCase):
+    """The witness table and its margins read the certified enumeration where it ran."""
+
+    @staticmethod
+    def _sinks(certified_rejections=200):
+        double = [dict(exhibit="witness", mu=mu, n_orderings=24, n_serving_all_demand=18, n_subsets=4095,
+                       n_fixed_points=0, smallest_violation_margin=margin)
+                  for mu, margin in ((0.5, 0.342), (1.0, 0.0965), (2.0, 0.023))]
+        proved = [dict(exhibit="witness_certified", mu=mu, digits=50, n_candidates=200,
+                       n_rejected=(certified_rejections if mu == 2.0 else 200), n_reproducing=0,
+                       smallest_certified_margin=margin, largest_gap_bound=bound)
+                  for mu, margin, bound in ((0.5, 0.3421, 2e-44), (1.0, 0.09646, 4e-43),
+                                            (2.0, 0.02296, 3e-42))]
+        return dict(witness=double, witness_certified=proved)
+
+    def test_the_certified_columns_and_margins_are_read_where_every_candidate_is_rejected(self):
+        table = _printed(build_tables.witness, **self._sinks())
+        self.assertEqual(_cells(_line(table, "0.5 & "))[5:], ["200 of 200", r"$2\times10^{-44}$"])
+        text = _printed(build_tables.witness_margins, **self._sinks())
+        self.assertIn(r"\newcommand{\WITNESSGAPHI}{0.023}", text)
+        self.assertIn(r"\newcommand{\NWITNESSCERTIFIED}{600}", text)
+        self.assertIn(r"\newcommand{\WITNESSBOUNDHI}{3\times10^{-42}}", text)
+
+    def test_a_dispersion_with_an_undecided_candidate_keeps_the_double_precision_margin(self):
+        text = _printed(build_tables.witness_margins, **self._sinks(certified_rejections=199))
+        self.assertIn("199 of 200 candidates rejected with a certificate", text)
+        self.assertIn(r"\newcommand{\NWITNESSCERTIFIED}{599}", text)
+
+    def test_without_the_certified_enumeration_its_columns_read_not_recorded(self):
+        sinks = self._sinks()
+        sinks.pop("witness_certified")
+        table = _printed(build_tables.witness, **sinks)
+        self.assertEqual(_cells(_line(table, "1 & "))[5:], ["n.r.", "n.r."])
+        margins = _printed(build_tables.witness_margins, **sinks)
+        self.assertNotIn("NWITNESSCERTIFIED", margins)
+        self.assertIn(r"\newcommand{\WITNESSDIGITS}{50}", margins)
+
+
+class ConservationTest(unittest.TestCase):
+    """Section S6.9 states the conservation diagnostic over every certified cell."""
+
+    @staticmethod
+    def _cells(*fields):
+        return [dict(network=NETWORK, tau=float(tau), mu=1.0, kind="strict", **values)
+                for tau, values in zip(TAU_GRID, fields)]
+
+    def test_the_largest_values_are_over_the_certified_cells_alone(self):
+        rows = self._cells(dict(certified=True, conservation_max=3e-10, conservation_relative=7e-15),
+                           dict(certified=True, conservation_max=2e-9, conservation_relative=1e-15),
+                           dict(certified=False, conservation_max=5.0, conservation_relative=0.01))
+        text = _printed(build_tables.headlines, certificate_tau=rows)
+        self.assertIn(r"\newcommand{\CONSMAXHI}{2.0\times10^{-9}}", text)
+        self.assertIn(r"\newcommand{\CONSRELHI}{7.0\times10^{-15}}", text)
+
+    def test_a_certified_row_without_the_diagnostic_leaves_both_unstated(self):
+        rows = self._cells(dict(certified=True, conservation_max=3e-10, conservation_relative=7e-15),
+                           dict(certified=True, conservation_max=None, conservation_relative=None))
+        text = _printed(build_tables.headlines, certificate_tau=rows)
+        self.assertNotIn("CONSMAXHI", text)
+        self.assertNotIn("CONSRELHI", text)
+        self.assertIn("1 certified row(s) without the diagnostic", text)
 
 
 class PathSetTest(unittest.TestCase):

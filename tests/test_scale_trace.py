@@ -45,7 +45,8 @@ def test_a_traced_tier_cell_is_the_instance_the_consistency_exhibit_solved():
         net, od = corpus.load(name)
         assert not corpus.zero_cost_through_links(net).any(), f"{name} has a zero-cost through link"
         converted, converted_od = corpus.load_with_through_cost(name)
-        assert np.array_equal(np.asarray(converted["fft"], dtype=float), np.asarray(net["fft"], dtype=float))
+        assert np.array_equal(np.asarray(converted["fft"], dtype=float),
+                              np.asarray(net["fft"], dtype=float))
         assert np.array_equal(converted_od, od)
 
 

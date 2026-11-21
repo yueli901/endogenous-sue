@@ -139,10 +139,8 @@ def violating_pairs(topo: Topology, supports, potential: np.ndarray,
                     tolerance: float = 0.0) -> list[tuple[int, int, float]]:
     """The distinct ``(destination, link, gap)`` triples :func:`admissibility_violations` counts.
 
-    It counts incidences, once per mixture component, so one wrongly-included link shared by four
-    components is four violations of one pair. A caller that means to reopen the offending pairs needs
-    them named and deduplicated instead, which is what this returns: Anaheim at mu=0.5 reports eleven
-    violations that are five pairs.
+    It counts incidences, once per mixture component. A caller that reopens the offending pairs needs
+    them named and deduplicated, which is what this returns.
     """
     found: dict[tuple[int, int], float] = {}
     for d, mask in supports:
@@ -251,11 +249,11 @@ def exactness_certificate(arrays: NetworkArrays, topo: Topology, od: np.ndarray,
                           x: np.ndarray, potential: np.ndarray | None = None,
                           tolerance: float = TIE_TOLERANCE, growth: float = 2.0,
                           points: int = 120) -> dict:
-    """Theorem G of `manuscript/proofs/proof14_phase_consistency.md` at a flow.
+    """The paper's exactness test (exactness with a local slope) at a flow.
 
     Tests whether an exact strict equilibrium exists near ``x``, with the support the flow's own cost
     induces, using a slope bound that is local to ``x`` and justified by a box argument rather than the
-    global slope over the flow box, which on BPR costs is useless. With ``eps`` the residual of ``x``
+    global slope over the flow box. With ``eps`` the residual of ``x``
     against its loading on that support (variable links), the radius ``rho`` is searched on a geometric
     grid for the first value at which the largest slope over the box, ``T(rho)``, times ``eps`` is below
     the cost a link must gain or lose to leave the box, ``m(rho)``. Then the fixed-support equilibrium

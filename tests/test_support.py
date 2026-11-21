@@ -191,12 +191,24 @@ def test_structural_ties_are_the_links_into_a_zone_that_departs_back_at_zero_cos
 
 
 def test_structural_ties_leave_the_margin_on_chicago_sketch_to_the_genuine_gaps():
-    net, _ = corpus.load("Chicago-Sketch")
-    arrays = NetworkArrays.from_dict(net)
-    topo = arrays.topology()
-    pot = potentials(topo, arrays.fft)
+    """Under its header's reading, which permits transit, every connector into a foreign zone of
+    Chicago-Sketch is a structural tie. The study reads the network with dedicated centroids
+    (`config.DEDICATED_CENTROID_NETWORKS`), under which those connectors leave the destination graph and
+    no structural tie remains."""
     from endogenous_sue.subnetwork import structural_ties
+    from endogenous_sue.tntp import read_network
+
+    network_path, trips_path = corpus.paths("Chicago-Sketch")
+    header, _ = read_network(network_path, trips_path)
+    declared, _ = corpus.load("Chicago-Sketch")
     d = 0
-    inert = structural_ties(topo, pot[:, d], d, 1e-10)
-    assert int(inert.sum()) == arrays.n_zones - 1
-    assert np.all(topo.head[inert] < topo.n_zones)
+    for net, expected in ((header, None), (declared, 0)):
+        arrays = NetworkArrays.from_dict(net)
+        topo = arrays.topology()
+        pot = potentials(topo, arrays.fft)
+        inert = structural_ties(topo, pot[:, d], d, 1e-10)
+        if expected is None:
+            assert int(inert.sum()) == arrays.n_zones - 1
+            assert np.all(topo.head[inert] < topo.n_zones)
+        else:
+            assert int(inert.sum()) == expected

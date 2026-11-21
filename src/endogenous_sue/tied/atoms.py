@@ -57,10 +57,8 @@ class TiedGroup:
 class RingResidual(RuntimeError):
     """A cycle survives in some atom after the ring cut has removed the one ring it covers.
 
-    The construction is stated for a single tied ring. Two rings sharing groups would need the cut sets to
-    cover the circle for each ring at once, which is neither claimed nor ruled out. When that happens the
-    face is refused here rather than loaded, because loading a cyclic support silently produces a number
-    that satisfies no equation of the model.
+    The construction is stated for a single tied ring. A face whose cut still leaves a cycle is refused
+    here rather than loaded, because a cyclic support has no loading.
     """
 
 

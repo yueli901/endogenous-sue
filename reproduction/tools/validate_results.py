@@ -1,35 +1,25 @@
 """Check the stored results before any number is read off them.
 
-Six checks, and each exists because something once passed without it.
+*Vintage.* Every record carries the gate revision it was produced under, and the comparator sinks carry
+the comparator revision as well. A file mixing revisions is refused.
 
-*Vintage.* Every record carries the gate revision it was produced under. Records from different revisions
-are not comparable, and a file mixing them is refused rather than averaged.
+*Settings.* The records of one file share their solver settings, apart from those declared per cell.
 
-*Settings.* Likewise for the solver settings: two records produced under different tolerances do not
-belong in one table.
+*Convergence.* A record that stopped on an iteration limit is reported, and so is a frozen-support solve
+that returned its flow above the tolerance. A comparison arm that stopped before its tolerance (the
+full-graph reference or the path-based model of a consistency row) is listed apart, because the tables
+mark that cell and draw no comparison on it.
 
-*Convergence.* A record that stopped on an iteration limit is not a result, and is reported so that no
-table can quote it as one. The frozen-support solve is checked too: it can exhaust its iterations or fall
-back to averaging and still return a flow, so the method it used is read as well as the flag it set.
-A comparison arm that stopped before its tolerance (the full-graph reference or the path-based model
-of a consistency row) is listed apart: the row's own arms are results all the same, and the table
-builder marks the cell and draws no comparison on it. That holds only for the sinks whose tables
-carry the mark. Anywhere else the arm is what the record reports, and a record whose arm stopped short
-did not converge.
-
-*Coverage.* Every exhibit declares the cells it must produce. A sink missing any of them is a failure and
-not an absence: a run that silently skipped a network passes every check that looks only at the rows it
-has, and the table it feeds then reports a corpus nobody chose.
+*Coverage.* Every exhibit declares the cells it must produce, in ``config.EXHIBIT_CELLS``. A sink missing
+a declared cell is a problem.
 
 *Referenced flows.* A record naming a deposited flow is checked against that flow, or against the tracked
-manifest of digests where the arrays themselves are not present.
+manifest of digests.
 
-*Generated macros.* Every value the table builder emits and the manuscript uses must agree. A hand-copied
-value drifts exactly the way the sentence it replaced did. Under the manuscript gate a generated macro the
-manuscript declares but never uses is a failure too: it means the number is typed into a sentence, and the
-rerun will change the macro and leave the sentence.
+*Generated macros.* With ``--tex``, every generated macro the TeX sources use must match what the table
+builder emits. Under ``--strict`` a generated macro the sources declare but do not use is a problem too.
 
-Exit status is non-zero when any check reports a problem, so this can gate a build.
+Exit status is non-zero when any check reports a problem.
 """
 from __future__ import annotations
 
@@ -48,7 +38,6 @@ sys.path.insert(0, str(REPO_ROOT / "src"))
 from endogenous_sue import config
 from endogenous_sue.config import (
     COMPARATOR_REVISION,
-    EXCLUDED_NETWORKS,
     EXHIBIT_CELLS,
     GATE_REVISION,
     TAU_EXHIBITS,
@@ -58,15 +47,16 @@ from reproduction.exhibits.records import STOPPED_SHORT_STATUSES, sink_paths
 RESULTS = REPO_ROOT / "results" / "reproduce"
 MACRO_PATTERN = re.compile(r"\\newcommand\{\\([A-Z][A-Z]+)\}\{(.*)\}\s*$")
 
-#: The sinks the manuscript is built from.
-SINKS = ["corpus_sweep", "certificate_sweep", "support_comparison", "full_graph",
-         "convergence", "solution_set", "witness", "screen", "consistency", "regimes", "inventory",
-         "certificate_tau", "sensitivity", "scale", "scale_trace"]
+#: The sinks the paper is built from.
+SINKS = ["certificate_sweep", "convergence", "solution_set", "witness", "screen", "consistency", "regimes",
+         "inventory", "certificate_tau", "sensitivity", "scale", "scale_trace", "budget_trace",
+         "pathbased_cg", "restricted_ue", "exact_timing", "witness_certified"]
 
 #: Sinks that declare no cell set, with the reason. Every other exhibit is checked against
 #: ``config.EXHIBIT_CELLS``.
 PARTIAL_BY_DESIGN = {
     "witness": "a synthetic network swept over a dispersion grid the exhibit declares itself",
+    "witness_certified": "the witness's own grid, every candidate support solved in high precision",
 }
 
 
@@ -74,16 +64,13 @@ def read(path: Path) -> list[dict]:
     return [json.loads(line) for line in open(path) if line.strip()]
 
 
-#: Sinks produced by the full-graph comparator. They carry the comparator revision as well as the gate
-#: revision, because the comparator's destination rule changed on 2026-11-11 while the solver's did not,
-#: and rows from the two comparator rules are no more comparable than rows from two gate revisions.
-COMPARATOR_SINKS = ("full_graph", "screen", "consistency", "regimes", "sensitivity")
+#: Sinks produced with the full-graph comparator, which carry the comparator revision as well as the gate
+#: revision.
+COMPARATOR_SINKS = ("screen", "consistency", "regimes", "sensitivity", "budget_trace", "pathbased_cg")
 
 
-#: What identifies a cell in the sinks a rerun appends to. Only the sharpness-keyed sinks of the
-#: revision are listed: their cells are rerun in place (the certificate cells that took a repaired
-#: branch, the comparison after the exact route has deposited its flows), and a sink not listed here
-#: is read whole, as before.
+#: What identifies a cell in the sinks a rerun appends to. The last row written for a cell is the one
+#: read. A sink not listed here is read whole.
 RERUN_KEYS = {
     "screen": ("network", "tau"),
     "consistency": ("network", "tau"),
@@ -92,17 +79,23 @@ RERUN_KEYS = {
     "sensitivity": ("network", "tau", "pathbased_k"),
     "scale": ("network", "tau"),
     "scale_trace": ("network", "tau"),
+    "budget_trace": ("network", "tau"),
+    "pathbased_cg": ("network", "tau"),
+    "restricted_ue": ("network", "tau"),
+    "exact_timing": ("network", "tau"),
 }
+
+#: Sinks whose times are compared across models or divided into budgets. Each current row must say the
+#: kernels were compiled before its first timed call.
+WARM_TIMED_SINKS = ("budget_trace", "exact_timing")
 
 
 def current_rows(name, records):
     """The rows a table reads, and how many earlier rows of the same cells they replace.
 
     A sink is append-only, so a cell that is rerun holds its earlier row and its later one, and the
-    table builder reads the last written (``build_tables.latest_tau``). The checks below have to judge
-    those same rows. Judging the earlier ones as well would report a cell as unconverged, or a sink as
-    mixing revisions, on the strength of a row that nothing reads any more. A row is replaced only by
-    a later row of its own cell, so a cell that was not rerun keeps its row and is judged on it.
+    table builder reads the last written (``build_tables.latest_tau``). The checks judge those same
+    rows. A row is replaced only by a later row of its own cell.
     """
     key = RERUN_KEYS.get(name)
     if key is None:
@@ -115,6 +108,19 @@ def current_rows(name, records):
     current = [record for position, record in enumerate(records)
                if position in keep or not all(record.get(field) is not None for field in key)]
     return current, len(records) - len(current)
+
+
+def check_warm(name, records):
+    """A timed sink of ``WARM_TIMED_SINKS`` whose rows were timed before the kernels were compiled."""
+    if name not in WARM_TIMED_SINKS:
+        return [], []
+    key_name = _cell_key(name)
+    cold = [f"{record.get('network', '?')} {key_name}={record.get(key_name, '?')}"
+            for record in records if record.get("kernels_warmed") is not True]
+    if cold:
+        return [f"{name}: {len(cold)} row(s) timed without the kernels compiled first "
+                f"({', '.join(cold[:4])}{', and more' if len(cold) > 4 else ''})"], []
+    return [], []
 
 
 def check_vintage(name, records):
@@ -134,11 +140,8 @@ def check_vintage(name, records):
     return [], []
 
 
-#: Settings a cell may legitimately differ from the run on, and the declaration that says which cells.
-#: A run-wide setting that varies between rows means two runs were mixed and their numbers cannot be
-#: read together; a setting declared to vary per cell is the opposite, and refusing it would make a
-#: declared cell unreportable. The value is checked as well as the cell, so a row cannot quietly carry
-#: some other number under a name the declaration permits.
+#: Settings a cell may differ from the run on, and the declarations that name the cells and the value.
+#: Any other setting that varies between the rows of one file means two runs were mixed.
 PER_CELL_SETTINGS = {"envelope_stable_windows": ("DIRECT_FACE_CELLS", "DIRECT_FACE_ENVELOPE_WINDOWS")}
 
 
@@ -174,17 +177,14 @@ def check_settings(name, records):
     return [], []
 
 
-#: Phase-two outcomes that returned a flow without reaching the tolerance. A record carrying one of these
-#: is not a result whatever its residual says, because the residual is then the best seen and not the one
-#: the solve was asked for.
+#: Phase-two outcomes that returned a flow without reaching the tolerance.
 INCOMPLETE_POLISH = ("newton_krylov_incomplete", "damped_averaging", "time budget")
 
 
 #: Sinks whose tables mark a comparison arm that stopped short and draw no comparison on its cell
 #: (``build_tables._distance_table`` and the dichotomy figure). In any other sink the arm's status is
-#: the status of what the record reports: the first submission's full-graph rows are of that kind, and
-#: 15 of their 20 solves stopped at the limit while the tables built from them quoted every one.
-ARMS_MARKED_BY_TABLES = ("consistency",)
+#: the status of the record.
+ARMS_MARKED_BY_TABLES = ("consistency", "budget_trace", "pathbased_cg")
 
 
 def _cell_key(name) -> str:
@@ -195,11 +195,8 @@ def _cell_key(name) -> str:
 def check_convergence(name, records):
     """Records that claim an equilibrium without having reached one.
 
-    A row marked ``unresolved`` is not one of them. It states that the support did not settle within a
-    budget declared for that network, carries ``None`` for everything the solve never measured, and is
-    excluded from the solved counts by the table builder. Treating it as a defective result would be
-    the same error in the opposite direction from leaving the cell absent: the first says a measurement
-    failed, the second says nobody looked, and the row exists precisely to say neither.
+    A row marked ``unresolved`` records that the support did not settle within the cell's budget. It
+    carries ``None`` for everything the solve did not measure and is reported, not counted.
     """
     unconverged = []
     unresolved = []
@@ -227,16 +224,10 @@ def check_convergence(name, records):
                 arm = f"{cell} ({key[:-len('_status')]} {value})"
                 (short if name in ARMS_MARKED_BY_TABLES else unconverged).append(arm)
     if short:
-        # Printed, like the unresolved cells and for the same reason: it is a recorded outcome of an
-        # arm the row is compared with, and the row is not defective for it.
         listed = ", ".join(short[:6]) + ("" if len(short) <= 6 else ", and more")
         print(f"  {len(short)} comparison arm(s) stopped before their tolerance; the tables mark "
               f"these cells and draw no comparison on them ({listed})")
     if unresolved:
-        # Printed rather than returned. Under the manuscript gate both slots of this check escalate to
-        # problems, and an unresolved cell is neither a problem nor a warning: it is the recorded
-        # outcome for a network declared budget-sensitive, and the run that produced it did what it was
-        # asked to. It is stated so that nobody has to infer it from a count that does not add up.
         listed = ", ".join(sorted(unresolved)[:4]) + ("" if len(unresolved) <= 4 else ", and more")
         print(f"  {len(unresolved)} cell(s) recorded as unresolved: the support did not settle within "
               f"the declared budget ({listed})")
@@ -260,7 +251,7 @@ def check_coverage(name, records):
             if record.get("network") is not None and record.get(key) is not None}
     wanted = {(network, float(mu)) for network, mu in declared}
     missing = sorted(wanted - held)
-    extra = sorted(cell for cell in held - wanted if cell[0] not in EXCLUDED_NETWORKS)
+    extra = sorted(held - wanted)
 
     problems, warnings = [], []
     if missing:
@@ -317,16 +308,6 @@ def check_referenced_flows(name, records, root: Path = RESULTS):
     return problems, warnings
 
 
-def default_macro_sources() -> list[Path]:
-    """The submission package, then the working manuscript, whichever is present."""
-    for package in (REPO_ROOT / "submission", REPO_ROOT / "manuscript" / "submission"):
-        present = [package / name for name in ("macros.tex", "main.tex", "supplement.tex")
-                   if (package / name).exists()]
-        if present:
-            return present
-    return []
-
-
 def _without_declarations(text: str) -> str:
     kept = []
     for line in text.splitlines():
@@ -347,10 +328,9 @@ def _macro_declarations(text: str) -> dict[str, str]:
 
 
 def check_generated_macros(sources: list[Path], strict: bool = False):
-    """Every generated macro the manuscript uses must match what the table builder emits.
+    """Every generated macro the sources use must match what the table builder emits.
 
-    Only macros the sources actually use are enforced. One nobody uses cannot drift into a sentence, so
-    requiring it to match forever is a standing false failure; it is reported as unused instead.
+    Only the macros the sources use are compared. A declared macro the sources do not use is reported.
     """
     problems, warnings = [], []
     missing = [path for path in sources if not path.exists()]
@@ -388,10 +368,6 @@ def check_generated_macros(sources: list[Path], strict: bool = False):
             problems.append(f"macro {name}: the manuscript declares {declared[name]!r}, "
                             f"build_tables.py emits {value!r}")
     if unused:
-        # A generated macro the manuscript declares and does not use means the number it carries is
-        # typed into a sentence instead. The rerun then changes the macro and leaves the sentence, which
-        # is the exact drift this whole pipeline exists to prevent, so under the manuscript gate it is a
-        # failure and not a note.
         listed = ", ".join("\\" + name for name in unused)
         message = (f"macro check: {len(unused)} generated macro(s) declared but unused, so the value "
                    f"they carry is typed into the text instead: {listed}")
@@ -405,8 +381,8 @@ def main(argv=None):
     parser.add_argument("--tex", action="append", type=Path, default=None,
                         help="TeX source to check generated macros against; repeatable")
     parser.add_argument("--strict", action="store_true",
-                        help="the manuscript gate: an absent sink and an unconverged record are "
-                             "failures rather than warnings")
+                        help="an absent sink, an unconverged record and an unused declared macro are "
+                             "problems rather than warnings")
     args = parser.parse_args(argv)
     root = Path(args.dir)
 
@@ -422,23 +398,19 @@ def main(argv=None):
         shards = "" if len(paths) == 1 else f" across {len(paths)} shards"
         print(f"checked {name}.jsonl: {len(records)} records{shards}")
         if replaced:
-            # Stated, never silent: these rows are still in the files and nothing below looked at them.
             print(f"  {replaced} earlier row(s) of rerun cells set aside, each replaced by a later row "
                   f"of the same cell")
-        for check in (check_vintage, check_settings, check_convergence, check_coverage,
+        for check in (check_vintage, check_warm, check_settings, check_convergence, check_coverage,
                       check_referenced_flows):
             found, noted = (check(name, records, root) if check is check_referenced_flows
                             else check(name, records))
             problems += found
-            # Under the manuscript gate an unconverged record is not a warning: a table that quotes one
-            # states a number the run did not establish.
             if args.strict and check is check_convergence:
                 problems += noted
             else:
                 warnings += noted
 
-    macro_problems, macro_warnings = check_generated_macros(args.tex or default_macro_sources(),
-                                                            strict=args.strict)
+    macro_problems, macro_warnings = check_generated_macros(args.tex or [], strict=args.strict)
     problems += macro_problems
     warnings += macro_warnings
 

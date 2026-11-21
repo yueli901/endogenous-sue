@@ -18,10 +18,8 @@ admissible at nearby costs is a point of the correspondence, so the pivoting is 
 completely labelled simplex read off; the two approximation clauses are then evaluated at the returned
 flow.
 
-The search is in as many dimensions as there are links, and no polynomial bound on the pivot count is
-claimed or exists. This rung is not the method of choice and is not expected to run on a city network. It
-is what the guarantee descends to, and it is here so that the guarantee is a property of the code and not
-only of the argument.
+The search is in as many dimensions as there are links. It is the rung the guarantee descends to, so
+that the guarantee is a property of the code as well as of the argument.
 """
 from __future__ import annotations
 

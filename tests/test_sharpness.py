@@ -25,7 +25,7 @@ class ScaleTest(unittest.TestCase):
         self.assertAlmostEqual(mu_for(18.0, 9.0), 2.0)
         self.assertAlmostEqual(tau_of(2.0, 9.0), 18.0)
 
-    def test_sioux_falls_scale_matches_the_plan(self):
+    def test_sioux_falls_scale_is_the_declared_value(self):
         from endogenous_sue import corpus
         net, od = corpus.load("SiouxFalls")
         arrays = NetworkArrays.from_dict(net)

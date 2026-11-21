@@ -1,4 +1,4 @@
-"""The Frank-Wolfe deterministic equilibrium used by the regime table."""
+"""The Frank-Wolfe deterministic equilibrium, the anchor of the comparison."""
 from __future__ import annotations
 
 import unittest

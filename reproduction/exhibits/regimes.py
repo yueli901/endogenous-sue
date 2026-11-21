@@ -1,28 +1,27 @@
 """The regime table: where each network sits in the phase picture.
 
 Per network of the certificate tier, one deterministic user equilibrium (Frank-Wolfe to the declared
-gap) and three quantities read off it. The smallest potential gap over eligible links at its cost,
-which is the isolation margin whose positivity is the hypothesis of the strict-existence theorem
-(proof14, Theorem C): zero means a tie at the deterministic limit, where that theorem is silent. The
-share of the deterministic flow on links the free-flow support excludes, which is nonzero exactly when
-the free-flow support is asymptotically inconsistent (Theorem D). And the excess margin at the
-deterministic cost, the limiting decay rate of the consistency bound.
+gap) and three quantities read off it. The smallest potential gap over eligible links at its cost, the
+isolation margin whose positivity is the hypothesis of the strict-regime theorem: zero means a tie at the
+deterministic limit. The share of the deterministic flow on links the free-flow support excludes, which
+is nonzero exactly when the free-flow support is asymptotically inconsistent (the exclusion error of the
+free-flow support). And the excess margin at the deterministic cost, the limiting decay rate of the
+consistency bound.
 
-Where the deterministic equilibrium is tied, the ties are counted and split: a tie whose two ends
-sit at potential zero holds at every cost, and the theorem that replaces Theorem C there (proof14,
-Corollary H2) says different things about such ties and about the others.
+Where the deterministic equilibrium is tied, the ties are counted and split: a tie whose two ends sit at
+potential zero holds at every cost, and the tied sharp limit says different things about such ties and
+about the others.
 
-Per dispersion of the corpus grid, two verdicts already deposited elsewhere are set beside those:
-whether the certificate sweep returned a strict, tie-free equilibrium at that cell, and whether the
-free-flow screen admits the full-graph model there. The smallest dispersion of the first kind is the
-empirical strict threshold, the smallest of the second the full-graph threshold, and the table reports
-which comes first on each network.
+Per cell of the sharpness grid, two verdicts deposited by other exhibits are set beside those: whether
+the exact route certified a strict, tie-free equilibrium at that cell, and whether the free-flow screen
+admits the full-graph model there. The smallest sharpness of the first kind is the empirical strict
+threshold, the smallest of the second the full-graph threshold, and the table reports which comes first
+on each network.
 
-A network whose deterministic equilibrium carries persistent ties can never be tie-free, and
-Corollary H2 says its sharp cells are strict all the same. So each cell also records how many of the
-ties at its certified cost are persistent, and each network the sharpness values at which a strict
-equilibrium was certified whatever ties its cost carries, beside the tie-free threshold and not in
-place of it.
+A network whose deterministic equilibrium carries persistent ties is never tie-free, and the tied sharp
+limit says its sharp cells are strict all the same. So each cell also records how many of the ties at its
+certified cost are persistent, and each network the sharpness values at which a strict equilibrium was
+certified whatever ties its cost carries.
 
 The deterministic quantities are computed once per network and repeated on each of its rows, so that
 every row is self-contained.
@@ -42,8 +41,13 @@ from endogenous_sue import corpus
 from endogenous_sue.config import COMPARATOR_REVISION, MARGIN_REVISION, TIE_TOLERANCE
 from endogenous_sue.network import NetworkArrays
 from endogenous_sue.shortestpath import potentials
-from endogenous_sue.subnetwork import (active_for_dest, eligible_links, excess_margin,
-                                       isolation_margin, structural_ties)
+from endogenous_sue.subnetwork import (
+    active_for_dest,
+    eligible_links,
+    excess_margin,
+    isolation_margin,
+    structural_ties,
+)
 from reproduction.exhibits.certificate_sweep import tie_inventory
 from reproduction.exhibits.consistency import certified_flow
 from reproduction.exhibits.deterministic import cached_ue
@@ -77,9 +81,8 @@ def ties_at_flow(arrays, topo, od, x):
 
 
 def _ties_at(name, tau, arrays, topo, od):
-    """The tie counts at the deposited certified flow of one cell. The deposited `n_tied_pairs` is
-    vacuous on all-zone networks and is not read. None where no certified flow is deposited for this
-    sharpness."""
+    """The tie counts at the deposited certified flow of one cell, or None where no certified flow is
+    deposited for this sharpness."""
     x, _ = certified_flow(name, tau, sink="certificate_tau", grid="tau")
     if x is None:
         return None

@@ -1,4 +1,4 @@
-"""From a contested set to a certified relaxed equilibrium, or to a plain refusal.
+"""From a contested set to a certified relaxed equilibrium.
 
 The weights a face solve returns pin the flow but not themselves: duplicated tie rows leave the system
 rank-deficient, so what comes back is an affine representation of the flow over the vertex supports. Where
@@ -82,7 +82,7 @@ def _save_walk(checkpoint, x, tied, weights, base, outer) -> None:
 
 
 def walk_counters(contested, tied, weights, rounds) -> dict:
-    """What the active-set walk did, in the terms Proposition S7's bound is stated in.
+    """What the active-set walk did, counted in the events its bound is stated in.
 
     Each quantity is defined here and nowhere else, because the bound is a count of events and a count is
     only comparable to a bound when both sides mean the same thing.
@@ -223,10 +223,9 @@ def _search_patterns(net, od, mu, x0, contested, groups, base_masks, tie_toleran
                                    f"{len(promoted)} promoted")
                 return x, weights, report
 
-            # A candidate's failure is usually not the candidate's fault: the other contested links are
-            # pinned to the base side, and the certificate reports which of them sit on the wrong side of
-            # their own gap. Flip those and retry; a link that flips back and forth is genuinely tied and
-            # is promoted into this candidate's tie set.
+            # The other contested links are pinned to the base side, and the certificate reports which of
+            # them sit on the wrong side of their own gap. Those are flipped and the candidate retried; a
+            # link that flips back and forth is tied and joins this candidate's tie set.
             cost = bpr_cost(np.maximum(x, 0.0), fft, cap, b, power)
             potential = potentials(topo, cost)
             flips = []
@@ -273,8 +272,8 @@ def _search_patterns(net, od, mu, x0, contested, groups, base_masks, tie_toleran
                                            tie_tolerance=tie_tolerance, single_pass=True,
                                            deadline=deadline, progress=progress)
             except DeadlineReached:
-                # Re-raised rather than swallowed with the rest: a probe that ran out of the run's time
-                # is not a probe that failed, and retrying it spends the time twice.
+                # Re-raised: a probe that ran out of the run's time is stopped, not failed, and a
+                # retry would spend the time twice.
                 raise
             except Exception:
                 continue
@@ -296,8 +295,8 @@ def _search_patterns(net, od, mu, x0, contested, groups, base_masks, tie_toleran
                                            tie_tolerance=tie_tolerance, single_pass=True,
                                            deadline=deadline, progress=progress)
             except DeadlineReached:
-                # Re-raised rather than swallowed with the rest: a probe that ran out of the run's time
-                # is not a probe that failed, and retrying it spends the time twice.
+                # Re-raised: a probe that ran out of the run's time is stopped, not failed, and a
+                # retry would spend the time twice.
                 raise
             except Exception:
                 continue
@@ -310,16 +309,8 @@ def _search_patterns(net, od, mu, x0, contested, groups, base_masks, tie_toleran
 def _representation_residual(topo, od, mu, cost, x, base, vertex_weights, base_weight):
     """How far the decomposition this run will record is from the flow it claims to describe.
 
-    This is the check that was missing. ``representation["residual"]`` carried ``flow_residual`` -- how
-    well the flow solves its own fixed point, which says nothing about whether the recorded supports and
-    masses reproduce it -- so a row could be written CERTIFIED with a decomposition that loads to
-    something else entirely. Three cells did: every face solved through the pattern route recorded a
-    mixture that the independent test rebuilt at a residual of 1e-2 on a flow whose own residual was
-    1e-15, and nothing in between looked.
-
-    Loaded exactly as :func:`endogenous_sue.certificate.certify` loads it, so the number here and the
-    number the a posteriori test produces are the same quantity measured twice rather than two
-    quantities that happen to share a name.
+    The supports and masses are loaded exactly as :func:`endogenous_sue.certificate.certify` loads them,
+    so the number here and the number the a posteriori test produces are the same quantity.
     """
     reconstructed = np.zeros(topo.n_links)
     carried: dict = {}
@@ -332,11 +323,9 @@ def _representation_residual(topo, od, mu, cost, x, base, vertex_weights, base_w
             mask[int(link)] = True
         reconstructed += float(value) * load_destination(topo, od, mu, cost, int(d), mask,
                                                          kahn_order(topo, mask))
-    # The deficit, not the recorded base mass. The ladder lists its base vertices among the others and
-    # defines `base_weight` as the sum of exactly those, so adding it again loaded them twice: Anaheim at
-    # mu=0.5 reported an internal representation residual of 0.3488 where the independent reconstruction
-    # of the same record gives 8.43e-14. Where an accelerating route holds the base mass separately the
-    # deficit is that mass, so one expression serves both.
+    # The deficit, not the recorded base mass: the ladder lists its base vertices among the others and
+    # defines `base_weight` as the sum of exactly those. Where an accelerating route holds the base mass
+    # separately the deficit is that mass, so one expression serves both.
     for d in sorted(base_weight):
         deficit = 1.0 - carried.get(int(d), 0.0)
         if deficit > ACTIVE_TOLERANCE:
@@ -368,8 +357,7 @@ def solve_tied(net: dict, od: np.ndarray, mu: float, x0: np.ndarray, contested: 
 
     ``use_complete`` reaches every ladder this call enters, the probes' ladders included. The last rung
     is the one exception to the resumability above: it takes a start but no face, keeps no state and
-    checks no deadline. Entered from a probe it therefore tests nothing about the pattern probed, and a
-    caller that cannot afford it on its networks has to switch it off here, once, for every ladder.
+    checks no deadline.
     """
     tail, head, fft, cap, b, power, n_nodes, n_zones = unpack(net)
     arrays = (fft, cap, b, power, n_nodes, n_zones)
@@ -553,11 +541,9 @@ def solve_tied(net: dict, od: np.ndarray, mu: float, x0: np.ndarray, contested: 
                                         if other == d) for d in demanded}
             phase = "orientation"
 
-    # Everything above is an accelerator and may end anywhere, because a matrix-free solve on the face has
-    # no convergence theorem: it can stop with gaps above tolerance or with weights off the simplex. When
-    # it does, the same face is re-solved by the ladder, whose bottom rung terminates with no hypothesis.
-    # The accelerator is never trusted on its own word: its answer is measured first and kept only if the
-    # ladder cannot beat it.
+    # Everything above is an accelerator. Where its answer leaves gaps above tolerance or weights off the
+    # simplex, the same face is re-solved by the ladder, whose bottom rung terminates with no hypothesis.
+    # The accelerator's answer is measured first and kept unless the ladder improves on it.
     ladder = None
     if solution is not None and tied:
         cost = bpr_cost(np.maximum(x, 0.0), fft, cap, b, power)
@@ -599,10 +585,8 @@ def solve_tied(net: dict, od: np.ndarray, mu: float, x0: np.ndarray, contested: 
                                    residual=float(ladder["complementarity"])))
 
     # The active set is not the face. The loop above retires a pair whenever its weight leaves the unit
-    # interval, so it can end having retired every pair, on a face still many pairs wide. The tie gap then
-    # maxes over an empty list and reports zero beside a flow with admissibility violations, and the flow
-    # residual is tiny because the flow solves the pinned system exactly: it solves the wrong system
-    # exactly. The ladder is therefore re-offered the face it was asked about, under the unmutated base.
+    # interval, so it can end having retired every pair on a face still many pairs wide. The ladder is
+    # then offered the face it was asked about, under the unmutated base.
     if solution is not None and not tied and contested:
         cost = bpr_cost(np.maximum(x, 0.0), fft, cap, b, power)
         potential = potentials(topo, cost)
@@ -625,7 +609,7 @@ def solve_tied(net: dict, od: np.ndarray, mu: float, x0: np.ndarray, contested: 
                 ladder = dict(status=f"failed: {type(exc).__name__}: {str(exc)[:80]}",
                               complementarity=float("inf"), certified_face=False)
             # Adopted only on the ladder's own standard. If it does not certify, the accelerator's answer
-            # stands exactly as before and the record now says why.
+            # stands and the record says why.
             if ladder.get("certified_face"):
                 x, w, phase, tied, base = ladder_x, ladder_w, "ladder", full, full_base
                 weights = {(d, link): float(ladder_w[i]) for i, (d, link) in enumerate(full)}
@@ -655,17 +639,11 @@ def solve_tied(net: dict, od: np.ndarray, mu: float, x0: np.ndarray, contested: 
                       if phase in ("orientation", "ladder")
                       else [[d, [link], float(weights[(d, link)])] for d, link in tied])
 
-    # The orientation and ladder families name only the destinations their own search resolved, and an
-    # accelerator that answered on a handful of links leaves the rest of the tied set out of the record
-    # entirely. Every cell solved through `pattern of N links` failed its independent certificate for
-    # that reason: the sweep rebuilt those destinations on the strict support of the final cost, which is
-    # not what the solve pinned them to, and read mixture residuals of 1e-2 on flows whose own residual
-    # was 1e-15. Their resolutions are known -- they are in ``weights`` -- so they are recorded.
+    # The orientation and ladder families name only the destinations their own search resolved, so the
+    # resolutions of the rest of the tied set, which are in ``weights``, are recorded as well.
     #
-    # Only where a destination's tied links are each pinned to one side. A destination left genuinely
-    # split by a route that did not describe it is not representable as one mask, and rounding it would
-    # write down a mixture the solve never loaded. That case is left out and the representation check
-    # below is what refuses the row.
+    # Only where a destination's tied links are each pinned to one side. A destination left split by a
+    # route that did not describe it is not one mask, and the representation check below refuses the row.
     named = {int(entry[0]) for entry in vertex_weights}
     unresolved_destinations = []
     for d in sorted({int(d) for d, _ in tied} - named):
@@ -678,9 +656,8 @@ def solve_tied(net: dict, od: np.ndarray, mu: float, x0: np.ndarray, contested: 
         base_weight[d] = 0.0
 
     ladder_mixture = ladder.get("mixture") if (phase == "ladder" and ladder) else None
-    # Weights within a solver tolerance of the simplex are on the simplex. A raw negative entry of size
-    # 1e-14 must not divert judgment to the fit, whose family differs from the orientation family and
-    # which would then report a meaningless residual.
+    # Weights within a solver tolerance of the simplex are on the simplex, so a raw negative entry of size
+    # 1e-14 does not divert the judgment to the fit.
     directly_convex = (all(-ACTIVE_TOLERANCE <= value <= 1.0 + ACTIVE_TOLERANCE
                            for _, _, value in vertex_weights)
                        and all(value >= -ACTIVE_TOLERANCE for value in base_weight.values()))
@@ -733,9 +710,7 @@ def solve_tied(net: dict, od: np.ndarray, mu: float, x0: np.ndarray, contested: 
     # names. A delta cannot be used here: the accelerating routes search against a copy of the base with
     # links pinned in and out and pass that copy down, so a delta recorded by an outer search is relative
     # to a base its winning solve may never have seen, and a delta recorded by an inner one is relative
-    # to a base the caller does not hold. Absolute composes through any depth of recursion, which is the
-    # only property that makes this safe. All three cells solved through the pattern route failed their
-    # independent certificate because the sweep rebuilt their supports on the wrong base.
+    # to a base the caller does not hold. Absolute composes through any depth of recursion.
     mixture_destinations = ({int(entry[0]) for entry in vertex_weights}
                             | {int(d) for d, value in base_weight.items() if value > ACTIVE_TOLERANCE})
     support_base = {int(d): np.flatnonzero(base[int(d)]).tolist()
@@ -745,8 +720,7 @@ def solve_tied(net: dict, od: np.ndarray, mu: float, x0: np.ndarray, contested: 
                                                                  tolerance=tie_tolerance)
     # The same violations, named and deduplicated, so a caller can reopen exactly the pairs that failed
     # rather than re-deriving them from a count. A pair here is a link the recorded mixture carries that
-    # the returned flow's own cost excludes: the face was identified wrongly, and widening a tolerance or
-    # spending more iterations on the same face cannot repair it.
+    # the returned flow's own cost excludes, and the face is reopened on exactly these pairs.
     inadmissible = violating_pairs(topo, weighted, potential, tolerance=tie_tolerance)
     largest, total_error, demand = conservation_error(net, od, x)
     conserves = largest <= settings.conservation_tolerance * max(demand, 1.0)
@@ -808,31 +782,26 @@ def solve_face_admissible(net: dict, od: np.ndarray, mu: float, x0: np.ndarray, 
                           **kwargs):
     """Solve the tied face, reopening every pair the solved flow's own cost refuses.
 
-    A face is a hypothesis about which destination-link pairs are tied. Two sources feed it and neither
-    is rechecked once the face is solved: the outer walk pins contested pairs to a bound, and the
-    inclusion scheme's frozen support supplies the base for everything it never contested. Where the
-    potential at the returned flow's cost excludes a link the recorded mixture carries, the hypothesis
-    was wrong. That is not a shortfall of iterations and not a tolerance that wants widening: the face
-    itself has to change, so the offending pairs are named, reopened, and the face is solved again.
+    A face is a hypothesis about which destination-link pairs are tied. Two sources feed it: the outer
+    walk pins contested pairs to a bound, and the inclusion scheme's frozen support supplies the base for
+    everything it never contested. Where the potential at the returned flow's cost excludes a link the
+    recorded mixture carries, the offending pairs are named, reopened, and the face is solved again.
 
-    Reopening a pair is two edits, and one without the other does nothing. The pair joins the tie set,
-    and the link is cleared from that destination's base mask. Leaving it in the base would make the
-    tie a blend of the base against the base with a link it already has, whose two vertices are the same
-    support and whose weight therefore cannot move anything. Each attempt also searches through its own
-    checkpoint, because resuming the previous one would restore the very pinning being reopened.
+    Reopening a pair is two edits. The pair joins the tie set, and the link is cleared from that
+    destination's base mask, since a link left in the base would make the tie a blend of one support with
+    itself. Each attempt also searches through its own checkpoint, because resuming the previous one would
+    restore the pinning being reopened.
 
     Returns whatever the last attempt returned. A face still refusing pairs after ``rounds`` is reported
-    with them rather than repaired: the caller's ladder descends to a rung that forms no face at all.
+    with them, and the caller's ladder descends to a rung that forms no face.
     """
     pairs = sorted({(int(d), int(link)) for d, link in contested})
     masks = {d: np.asarray(mask).copy() for d, mask in base_masks.items()}
     reopened: list = []
     x = weights = record = None
     for attempt in range(rounds + 1):
-        # Named for the pair set, not the attempt number. `solve_tied` restores a stored walk without
-        # checking that its tie set is the one being asked for, so a file named `reopen1` would be
-        # loaded by any first reopen -- including one that reopened different pairs on an earlier
-        # submission of the same cell, which would silently solve the previous face.
+        # Named for the pair set, not the attempt number, because `solve_tied` restores a stored walk
+        # without checking that its tie set is the one being asked for.
         step = checkpoint if attempt == 0 else _sibling(
             checkpoint, "reopen" + blake2b(repr(sorted(reopened)).encode(), digest_size=5).hexdigest())
         x, weights, record = solve_tied(net, od, mu, x0, list(pairs), masks, settings,
@@ -843,17 +812,13 @@ def solve_face_admissible(net: dict, od: np.ndarray, mu: float, x0: np.ndarray, 
         fresh = [entry for entry in refused if (entry[0], entry[1]) not in reopened]
         if not refused or not fresh or attempt == rounds:
             break
-        # The admissibility rule refuses a pair in one of three ways and each wants a different repair.
-        # Which one applies is read off the gap against the tie tolerance the model already declares, so
-        # nothing here is a tuned choice.
+        # The admissibility rule refuses a pair in one of three ways, each read off the gap against the
+        # tie tolerance the model declares:
         #
         #   gap below -tolerance  the support carries a link the cost strictly excludes. Take it out of
-        #                         the base and out of the tie set. Leaving it tied is what failed on
-        #                         Anaheim's pair (29, 454): the walk pinned the reopened weight straight
-        #                         back to 1.0, which puts the link in every support for that destination
-        #                         and folds it back into the base, so the tie could not express the fix.
+        #                         the base and out of the tie set.
         #   gap above +tolerance  the link is strictly efficient and the support omits it. It belongs in.
-        #   gap within tolerance  genuinely tied, so make it a contested pair and let the face decide.
+        #   gap within tolerance  tied, so make it a contested pair and let the face decide.
         excluded, tied_again = [], []
         for d, link, gap in fresh:
             if gap < -tie_tolerance:

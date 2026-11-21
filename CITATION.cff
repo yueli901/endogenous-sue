@@ -1,11 +1,11 @@
 cff-version: 1.2.0
 message: If you use this software, please cite the paper below.
-title: "endogenous-sue: a reference implementation of ES-SUE"
+title: "endogenous-sue: stochastic user equilibrium with endogenous efficient subnetworks"
 abbreviation: ES-SUE
 repository-code: "https://github.com/yueli901/endogenous-sue"
 version: 1.0.0
 license: MIT
-date-released: 2026-09-24
+date-released: 2026-11-21
 keywords:
   - traffic assignment
   - stochastic user equilibrium
@@ -15,19 +15,19 @@ keywords:
 authors:
   - family-names: Li
     given-names: Yue
-    affiliation: "Department of Architecture, University of Cambridge"
+    affiliation: "Martin Centre for Architectural and Urban Studies, University of Cambridge"
   - family-names: Chen
     given-names: Shujuan
+    affiliation: "Martin Centre for Architectural and Urban Studies, University of Cambridge"
   - family-names: Tang
     given-names: Yushi
+    affiliation: "Department of Biostatistics, Harvard T.H. Chan School of Public Health"
   - family-names: Jin
     given-names: Ying
-    affiliation: "Department of Architecture, University of Cambridge"
+    affiliation: "Martin Centre for Architectural and Urban Studies, University of Cambridge"
 preferred-citation:
   type: article
   title: "Endogenous Efficient Subnetworks in Stochastic User Equilibrium: Consistency, Phase Structure and Certification"
-  journal: "Transportation Research Part B: Methodological"
-  year: 2026
   authors:
     - family-names: Li
       given-names: Yue

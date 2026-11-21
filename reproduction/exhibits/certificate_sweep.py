@@ -1,4 +1,4 @@
-"""The certificate sweep: a certified equilibrium per cell, or a stated refusal.
+"""The certificate sweep: a certified equilibrium per cell.
 
 The inclusion scheme runs first. Where it settles on one support the flow is tested for strictness; where
 several supports survive in its trailing window the ties are unresolved, the equilibrium is a mixture, and
@@ -6,13 +6,13 @@ the tied solver is asked for one and for the supports carrying weight.
 
 Every cell ends with the a posteriori certificate evaluated on the flow alone, at the cost that flow
 induces, taking nothing from the solver that produced it. The verdict is certified or not certified, and
-a cell that is not certified records why.
+the record says why.
 
 The returned flows are deposited beside the records so their bytes can be checked against the digests in
 the result rows.
 
 One declared cell also has the local dimension of its equilibrium manifold measured, which costs one extra
-blend per tied group and is affordable only there.
+blend per tied group.
 """
 from __future__ import annotations
 
@@ -57,7 +57,7 @@ from endogenous_sue.subnetwork import (
 )
 from endogenous_sue.tied import contested_pairs, solve_face_admissible
 from endogenous_sue.tied.faces import solve_face_ladder
-from reproduction.exhibits.records import RESULTS, Exhibit, allocated_cores, peak_rss_mb
+from reproduction.exhibits.records import RESULTS, Exhibit, allocated_cores, peak_rss_mb, warm_kernels
 
 FLOWS = RESULTS / "flows"
 
@@ -68,13 +68,8 @@ MIXTURE_WEIGHT_EPSILON = 1e-12
 def tie_inventory(topo, od, potential, cost, tie_tolerance):
     """Tied and excluded pairs at one cost, with the margins the theory is stated with.
 
-    Eligibility is the package's own (:func:`endogenous_sue.subnetwork.eligible_links`). Until
-    2026-11-11 this function excluded a foreign centroid's incoming links whether or not the data forbid
-    transit, which on a network whose nodes are all zones (Sioux Falls, Eastern-Massachusetts) leaves no
-    eligible link at all: every deposited inventory on those networks reads zero tied and zero excluded
-    pairs, including the relaxed Sioux Falls cell at mu=0.5 with a 16-support mixture. The deposited
-    rows are not patched; `reproduction/exhibits/inventory.py` recomputes the inventory from the
-    deposited certified flows under the corrected gating.
+    Eligibility is the package's own (:func:`endogenous_sue.subnetwork.eligible_links`).
+    `reproduction/exhibits/inventory.py` computes the inventory from the deposited certified flows.
 
     Structural ties (`subnetwork.structural_ties`: tied links whose admission would close a cycle of
     level forced links, which never resolve and are never admissible) are counted separately and not as
@@ -207,10 +202,8 @@ def rebuild_mixture(arrays, topo, od, potential, tied_record, base_masks):
     carried: dict = {}
     # The base each support is stated against comes from the solve, not from here. The
     # accelerating routes search against a copy of the base with links pinned in and out and
-    # pass that copy down, so rebuilding on the inclusion scheme's base drops the links
-    # pinned in and restores the ones pinned out. Every cell solved through the pattern route
-    # failed its independent certificate that way, at a mixture residual of 1e-2 on a flow
-    # whose own residual was 1e-15.
+    # pass that copy down, so rebuilding on the inclusion scheme's base would drop the links
+    # pinned in and restore the ones pinned out.
     listed = tied_record.get("support_base") or {}
     working = {}
     for d in base_masks:
@@ -230,22 +223,12 @@ def rebuild_mixture(arrays, topo, od, potential, tied_record, base_masks):
         carried[int(d)] = carried.get(int(d), 0.0) + float(weight)
     # The mass a destination's listed vertices do not carry sits on its base support, which
     # every admissible resolution contains. The accelerating routes return only the vertices
-    # that add links and hold that remainder separately, so rebuilding from the listed
-    # vertices alone loads less flow than the solve produced: ten of the fourteen cells this
-    # sweep called uncertified were that, not a failed certificate. SiouxFalls at mu=0.5 read
-    # a mixture residual of 7.965e-01 and reads 6.352e-16 with the remainder restored.
-    # Taken as a deficit rather than from the recorded base weight because the ladder route
-    # lists its base vertices among the others, where a recorded weight would double-count.
-    # Over every destination the solve recorded a base mass for, not only those its
-    # mixture names. A destination the route pinned but did not split carries its whole flow
-    # on the base the solve loaded and appears in no vertex entry at all; taking the deficit
-    # only over the named ones leaves it to the fall-through below, which rebuilds it on the
-    # strict support of the final cost and discards the pinning. Four of Berlin-Tiergarten
-    # mu=1's eight contested destinations were exactly that, which is why recording the
-    # pinned base correctly changed nothing until this loop was widened.
-    #
-    # The deficit rather than the recorded mass, because the ladder lists its base vertices
-    # among the others: there the deficit is zero and a recorded mass would double-count.
+    # that add links and hold that remainder separately, so the remainder is restored here.
+    # It is taken as a deficit rather than from the recorded base weight because the ladder
+    # route lists its base vertices among the others, where a recorded weight would
+    # double-count. The deficit is taken over every destination the solve recorded a base mass
+    # for, not only those its mixture names: a destination the route pinned but did not split
+    # carries its whole flow on the base the solve loaded and appears in no vertex entry.
     for d in sorted(int(key) for key in (tied_record.get("base_weight") or {})):
         if d not in working:
             continue
@@ -343,15 +326,17 @@ def _face_checkpoint(checkpoint):
     return path.with_name(f"{path.stem}_face{path.suffix}")
 
 
-def main(argv=None, exhibit_name: str = "certificate_sweep"):
-    """``exhibit_name`` selects the declaration and the sink and nothing else.
+def main(argv=None, exhibit_name: str = "certificate_sweep", keep_flows: bool = True):
+    """``exhibit_name`` selects the declaration and the sink, and ``keep_flows`` the default of
+    ``--keep-flows``, and nothing else.
 
-    The held-out run is this function, unchanged, over cells declared elsewhere. A separate
-    implementation would measure a separate implementation, which is not what a held-out set is for.
+    The exact route on the sharpness grid and its timing run are this function over their own
+    declarations, the timing run keeping no flows, so that the flows the other exhibits read stay those
+    of the tau-keyed sweep.
     """
     exhibit = Exhibit(exhibit_name, __doc__.splitlines()[0])
-    exhibit.add_argument("--keep-flows", action=argparse.BooleanOptionalAction, default=True,
-                         help="deposit the certified flow arrays (default: true)")
+    exhibit.add_argument("--keep-flows", action=argparse.BooleanOptionalAction, default=keep_flows,
+                         help=f"deposit the certified flow arrays (default: {str(keep_flows).lower()})")
     exhibit.parse(argv)
     exhibit.preflight()
     FLOWS.mkdir(parents=True, exist_ok=True)
@@ -362,11 +347,8 @@ def main(argv=None, exhibit_name: str = "certificate_sweep"):
         try:
             net, od = corpus.load(name)
         except (ValueError, KeyError, OSError) as exc:
-            # A network the loader refuses is a result of this sweep, not an absence from it. Recorded
-            # once per declared cell, because a cell simply missing from the sink cannot be told apart
-            # from one nobody ran, and the held-out set exists precisely to report what the method does
-            # on networks it was not developed against. Munich is refused this way: its network and
-            # trips files declare different zone counts.
+            # A network the loader refuses is recorded once per declared cell, so that the cell is
+            # present in the sink.
             print(f"\n{name}  REFUSED: {exc}", flush=True)
             for mu in exhibit.dispersions_for(name):
                 exhibit.unresolved(name, mu, f"the network could not be read: {exc}")
@@ -375,8 +357,11 @@ def main(argv=None, exhibit_name: str = "certificate_sweep"):
         topo = arrays.topology()
         print(f"\n{name}  nodes={arrays.n_nodes} zones={arrays.n_zones} links={arrays.n_links}",
               flush=True)
+        pending = exhibit.dispersions_for(name)
+        # A cell's time is its route's, not the compilation of the kernels (records.warm_kernels).
+        warmed = bool(pending) and warm_kernels(net, od, pending[0], settings, deadline=exhibit.deadline)
 
-        for mu in exhibit.dispersions_for(name):
+        for mu in pending:
             if exhibit.out_of_time():
                 exhibit.to_be_continued(name, mu)
                 continue
@@ -385,10 +370,8 @@ def main(argv=None, exhibit_name: str = "certificate_sweep"):
             checkpoint = exhibit.checkpoint_for(name, mu)
             report("inclusion scheme starting")
             # A declared cell stops on its envelope as well as on support recurrence. The face solver
-            # consumes the window's intersection and union and never a support identity, so on a cell
-            # whose supports keep arriving the recurrence test waits for something the face does not
-            # need: Chicago-Sketch at mu=1 has produced 441,722 of them and its envelope did not move
-            # over eight thousand iterations. The rule is empirical and is recorded as what was observed.
+            # consumes the window's intersection and union and never a support identity, so the
+            # envelope is what such a cell waits for.
             direct = (name, exhibit.grid_value(name, mu)) in (DIRECT_FACE_CELLS if exhibit.grid == "mu"
                                                               else DIRECT_FACE_TAU_CELLS)
             cell_settings = (replace(settings, envelope_stable_windows=DIRECT_FACE_ENVELOPE_WINDOWS)
@@ -400,12 +383,8 @@ def main(argv=None, exhibit_name: str = "certificate_sweep"):
                 exhibit.to_be_continued(name, mu, f"inclusion: {reached}")
                 continue
             if not inclusion.converged and inclusion.stopped_on == "time budget":
-                # What the cell reached, not merely that it stopped. An evaluation run has to be able to
-                # say how far a non-settling cell got, and on the large held-out networks that is the
-                # whole result: Berlin-Center reached 29,000 iterations with its window permanently full
-                # and its move still falling, which is a different statement from having made no
-                # progress. Under --terminal these fields land in an unresolved row; otherwise the cell
-                # stays absent and resumes.
+                # What the cell reached, not merely that it stopped. Under --terminal these fields land
+                # in an unresolved row; otherwise the cell stays absent and resumes.
                 exhibit.to_be_continued(
                     name, mu, "inclusion: time budget",
                     iterations=inclusion.iterations,
@@ -413,7 +392,7 @@ def main(argv=None, exhibit_name: str = "certificate_sweep"):
                     supports_in_window=len(inclusion.supports),
                     envelope_windows_held=inclusion.envelope_windows_held,
                     envelope_stable_from=inclusion.envelope_stable_from,
-                    seconds=time.perf_counter() - started,
+                    seconds=time.perf_counter() - started, kernels_warmed=warmed,
                     peak_rss_mb=peak_rss_mb(),
                     n_nodes=arrays.n_nodes, n_zones=arrays.n_zones, n_links=arrays.n_links)
                 continue
@@ -492,10 +471,8 @@ def main(argv=None, exhibit_name: str = "certificate_sweep"):
                 route = tied_record["route"]
             else:
                 report(f"{len(contested)} contested pairs; solving the tied face")
-                # No complete rung on this route either, for the reason `direct_face` gives, and here
-                # it is reached even from the probes, where it takes no face and so tests nothing about
-                # the pattern probed. On Anaheim's 914 links its ten levels take about sixteen hours,
-                # with no deadline and no saved state, so a cell that enters it outlives every wall.
+                # No complete rung on this route either, for the reason `direct_face` gives: the
+                # complete rung keeps no state and checks no deadline.
                 try:
                     x, _, tied_record = solve_face_admissible(
                         net, od, mu, inclusion.x, contested, base_masks, settings,
@@ -507,12 +484,8 @@ def main(argv=None, exhibit_name: str = "certificate_sweep"):
                     continue
 
                 # The walk retires contested pairs to a bound, and a pair pinned to a bound is out of
-                # the face before the ladder searches it. Where the correct weight is strictly between
-                # the bounds, no amount of reopening recovers it: reopening chooses a side, and on
-                # Anaheim at mu=0.5 the gap on the offending pairs simply changed sign each time the
-                # side changed, -4.886e-04 carried against +7.417e-03 excluded. Entering the ladder
-                # directly hands it every contested pair and never pins one, and the same cell then
-                # certifies relaxed at a mixture residual of 3.24e-14 over 141 supports.
+                # the face before the ladder searches it. Where the weight lies strictly between the
+                # bounds, entering the ladder directly hands it every contested pair and never pins one.
                 #
                 # Escalated on a condition the run measures rather than on a list of cells: the face
                 # was solved, and the flow it returned still carries pairs its own cost refuses.
@@ -545,7 +518,7 @@ def main(argv=None, exhibit_name: str = "certificate_sweep"):
 
             cost = arrays.cost(np.maximum(x, 0.0))
             potential = potentials(topo, cost)
-            # Recorded, never enforced. See the note in reproduction/exhibits/corpus_sweep.py.
+            # Recorded, never enforced.
             flat_by_convention, flat_despite_cost, smallest_derivative = cost_is_increasing(arrays, x)
             if contested and tied_record.get("vertex_mixture"):
                 mixture = rebuild_mixture(arrays, topo, od, potential, tied_record, base_masks)
@@ -554,9 +527,7 @@ def main(argv=None, exhibit_name: str = "certificate_sweep"):
 
             certificate = certify(net, od, mu, x, mixture, settings)
             # Why the scheme stopped, not merely that it did. An envelope stop also sets ``converged``,
-            # so reading settledness off that flag would record a cell whose support recurrence was never
-            # observed as one whose support settled. They are different claims, and the envelope rule
-            # exists precisely because a cell can satisfy the second without ever satisfying the first.
+            # so settledness is read from the stopping criterion rather than from that flag.
             settled = inclusion.stopped_on == "support set settled"
             envelope_settled = inclusion.stopped_on == "envelope settled"
             inventory = tie_inventory(topo, od, potential, cost, TIE_TOLERANCE)
@@ -602,7 +573,8 @@ def main(argv=None, exhibit_name: str = "certificate_sweep"):
                 conservation_relative=certificate.conservation_relative,
                 tied=tied_record, flow_file=(deposited.name if deposited else None),
                 flow_bytes=flow_bytes, flow_sha256=flow_digest,
-                seconds=time.perf_counter() - started, cores=allocated_cores(), **inventory))
+                seconds=time.perf_counter() - started, kernels_warmed=warmed, cores=allocated_cores(),
+                **inventory))
             exhibit.clear_checkpoint(name, mu)
             written += 1
             print(f"  mu={mu:<5} contested={len(contested):<6} {certificate.kind:<12} "

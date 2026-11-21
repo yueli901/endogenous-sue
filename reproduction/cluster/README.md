@@ -1,37 +1,26 @@
 # Cluster scripts
 
-The Slurm scripts the reported long sweeps were dispatched with. They are here as a record of how the
-results were produced, not as a portable harness: they encode one scheduler's partitions, one site's
-module names, and a twelve-hour QoS wall.
+The Slurm scripts the long exhibits ran with. Every exhibit in `../exhibits/` also runs on its own, without
+a scheduler.
 
-Nothing in the package needs them. Every exhibit in `../exhibits/` runs standalone, and on a machine with
-enough time and memory the sweeps can be run without a scheduler at all.
-
-## What is site-specific
+## What a site supplies
 
 | thing | how to set it |
 |---|---|
-| the account to charge | export `SBATCH_ACCOUNT` before submitting; `sbatch` reads it natively |
-| the scratch path | export `HPCWORK`; `env.sh` derives the data and checkpoint paths from it |
-| the Python | `env.sh` prefers a conda environment and falls back to a module plus a virtualenv |
-| the partition and wall | `#SBATCH -p` and `-t` in each script, currently a twelve-hour icelake QoS |
+| the account to charge | export `SBATCH_ACCOUNT` before submitting, or pass `sbatch -A` |
+| the scratch path | export `HPCWORK`, from which `env.sh` derives the data and checkpoint paths |
+| the Python | `env.sh` activates `ENDOGENOUS_SUE_ENV_PREFIX` or the conda environment `ENDOGENOUS_SUE_ENV` (default `endogenous-sue`), or a module and a virtualenv |
+| the partition and wall | `#SBATCH -p` and `-t` in each script |
 
-The account is deliberately not written into a `#SBATCH` line. Those directives are read before any shell
-runs, so a variable there would never expand, and a hardcoded one publishes somebody's project code.
+## The scripts
 
-## Two generic scripts
+`exhibit.slurm` runs one declared cell per array task for any exhibit, named by `EXHIBIT`, with the array
+range given on the command line. `TIME_BUDGET` (seconds) makes the exhibit checkpoint and stop before the
+wall, `CELL_SECONDS` gives each cell its own budget, and `EXTRA_ARGS` passes anything else through.
+`single.slurm` runs one exhibit over all its cells in one task, for the exhibits whose cells take seconds.
+`certificate_sweep.slurm`, `convergence.slurm`, `witness.slurm` and `witness_certified.slurm` run those
+exhibits, `tests.slurm` runs the test suite on a compute node, and `resubmit.sh` chains rounds of an array
+across the wall-clock limit.
 
-`exhibit.slurm` runs one declared cell per array task for any exhibit; the exhibit is named by
-`EXHIBIT` and the array range is given on the command line. For the sharpness-keyed exhibits
-(`screen`, `consistency`, `regimes`, `certificate_tau`, `sensitivity`) the cell's grid value is a
-sharpness and the shard is named `_tau<value>`. `TIME_BUDGET` (seconds) makes the exhibit checkpoint
-and stop before the wall, `CELL_SECONDS` gives each cell its own budget, `EXTRA_ARGS` passes anything
-else through. `single.slurm` runs one exhibit over all its cells in one task, for the exhibits whose
-cells take seconds (the screen, the inventory, the witness, the regime table).
-
-## Cells
-
-No job script repeats a network list. `../tools/cells.py` resolves an array index to a cell against the
-declarations in `endogenous_sue.config`, so a sweep cannot cover a different set from the one the tables
-report. The first job script here did repeat the list, and it ran an excluded network while never running
-a reported one.
+`../tools/cells.py` resolves an array index to a cell against the declarations in `endogenous_sue.config`,
+so no job script names a network.

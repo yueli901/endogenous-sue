@@ -1,7 +1,5 @@
 #!/bin/bash
-# The account to charge is not written here: #SBATCH directives are read before any shell runs,
-# so a variable would never expand. Export SBATCH_ACCOUNT before submitting -- sbatch reads it
-# natively -- or pass `sbatch -A <account> ...` on the command line.
+# The account to charge is read by sbatch from SBATCH_ACCOUNT, or given as `sbatch -A <account>`.
 #SBATCH -p cclake
 #SBATCH -t 00:30:00
 #SBATCH --nodes=1
@@ -15,8 +13,7 @@ set -euo pipefail
 
 # The pre-flight of a sweep: the shipped tree's test suite and the cell declarations, run on a compute
 # node in the environment the sweep will use. Submit the sweep's jobs with --dependency=afterok on this
-# one, so nothing runs on a tree whose tests fail. The login node is not used for it: its Python imports
-# from the shared filesystem take minutes, and compute there is stopped by the site's watchdog.
+# one, so nothing runs on a tree whose tests fail.
 
 cd "${ENDOGENOUS_SUE_ROOT:-$SLURM_SUBMIT_DIR}" || {
     echo "cannot enter ${ENDOGENOUS_SUE_ROOT:-$SLURM_SUBMIT_DIR}" >&2; exit 1; }

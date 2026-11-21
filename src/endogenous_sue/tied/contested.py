@@ -22,9 +22,9 @@ def contested_pairs(supports):
     ``supports`` is an iterable of ``{destination: boolean mask}`` -- the window the inclusion scheme
     returns, which :meth:`InclusionResult.masks` yields one at a time. Neither the network nor the demand
     is needed: which destinations carry demand is already decided by which ones the window holds. The
-    base support is the
-    intersection of those supports and the contested links are those in their union but not their
-    intersection, both accumulated as the window streams past, so the whole window is never held at once.
+    base support is the intersection of those supports and the contested links are those in their union
+    but not their intersection, both accumulated as the window streams past, so the whole window is never
+    held at once.
     """
     base_masks, unions = {}, {}
     for support in supports:

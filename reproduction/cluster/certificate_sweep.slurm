@@ -1,7 +1,5 @@
 #!/bin/bash
-# The account to charge is not written here: #SBATCH directives are read before any shell runs,
-# so a variable would never expand. Export SBATCH_ACCOUNT before submitting -- sbatch reads it
-# natively -- or pass `sbatch -A <account> ...` on the command line.
+# The account to charge is read by sbatch from SBATCH_ACCOUNT, or given as `sbatch -A <account>`.
 #SBATCH -p icelake
 #SBATCH -t 12:00:00
 #SBATCH --nodes=1
@@ -14,16 +12,12 @@
 #SBATCH --array=0-38%13
 set -euo pipefail
 
-# The working directory comes from the environment rather than from a path written into this file, so
-# the script is runnable by anyone with a checkout and says nothing about whose account produced the
-# reported results.
+# The working directory comes from the environment rather than from a path written into this file.
 cd "${ENDOGENOUS_SUE_ROOT:-$SLURM_SUBMIT_DIR}" || {
     echo "cannot enter ${ENDOGENOUS_SUE_ROOT:-$SLURM_SUBMIT_DIR}" >&2; exit 1; }
 
-# Every input this job needs, named and checked, as its first output. Slurm copies the script to a spool
-# directory before running it, so "$(dirname "$0")" is that directory and not the checkout -- which is why
-# `source "$(dirname "$0")/env.sh"` failed here in two seconds on the first job ever submitted from these
-# scripts. Paths are relative to the checkout, which is what the cd above guarantees.
+# Every input this job needs, named and checked, as its first output. Slurm runs a copy of the script
+# from a spool directory, so paths are relative to the checkout the cd above enters.
 echo "== inputs =="
 echo "  cwd $(pwd)"
 for required in reproduction/cluster/env.sh reproduction src; do
@@ -35,7 +29,7 @@ source reproduction/cluster/env.sh
 echo "  ok data $(ls "$ENDOGENOUS_SUE_DATA" | wc -l) network directories"
 python -c "import numpy, scipy; print('  ok python', numpy.__version__, scipy.__version__)" || exit 1
 python -c "import numba; print('  ok numba', numba.__version__)" \
-    || echo "  WARNING: no numba, the compiled kernels degrade to Python and every time below is wrong"
+    || echo "  WARNING: no numba, the kernels run as pure Python and the times below are not comparable"
 
 # One task per cell, because a single tied face can take longer than the whole rest of the sweep. The
 # array index decodes to a cell of the certificate tier, which is declared in endogenous_sue.config and
@@ -63,8 +57,8 @@ python reproduction/exhibits/certificate_sweep.py \
 status=$?
 echo "finished $(date -u +%FT%TZ)  elapsed ${SECONDS}s  exit $status"
 
-# What the job actually used, so the next request is evidence and not the last guess repeated. Slurm
-# accounting lags the step's exit by a few seconds; the sleep is for that and nothing else.
+# What the job used, for sizing the next request. Slurm accounting lags the step's exit by a few
+# seconds, hence the sleep.
 sleep 20
 echo "== resources used =="
 sacct -j "$SLURM_JOB_ID" --units=G \

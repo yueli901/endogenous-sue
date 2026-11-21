@@ -1,14 +1,13 @@
 """The free-flow screen: where the full-graph comparator is well posed, network by network.
 
-One spectral radius per network and dispersion at free-flow cost, under the destination rule the
-supports use, over a grid fine enough to locate the smallest dispersion at which the full-graph
-recursive-logit model is well posed. No equilibrium is solved. The global radius of the first submission
-and the blocked-transit sensitivity are recorded beside it, so the three can be compared on every
-network.
+One spectral radius per network and sharpness at free-flow cost, under the destination rule the supports
+use, over a grid fine enough to locate the smallest sharpness at which the full-graph recursive-logit
+model is well posed. No equilibrium is solved. The global radius, over every link, and the
+blocked-transit sensitivity are recorded beside it, so the three can be compared on every network.
 
 The quantity the theory is stated with is the rule radius at free-flow cost: below one, the full-graph
-equilibrium exists with unique costs (proof14, Lemma 3), and the smallest grid dispersion where that
-holds is the full-graph threshold reported per network.
+equilibrium exists with unique costs (the proposition on the full-graph model), and the smallest grid
+sharpness where that holds is the full-graph threshold reported per network.
 """
 from __future__ import annotations
 

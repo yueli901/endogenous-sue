@@ -30,11 +30,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# numba is optional throughout: every compiled kernel has a pure-Python counterpart with identical
-# semantics, so the package runs without it and only the speed changes.
+# Every compiled kernel has a pure-Python counterpart with identical semantics.
 fast = ["numba>=0.56"]
 figures = ["matplotlib>=3.5"]
 dev = ["pytest>=7", "ruff>=0.1"]
+# High-precision and interval arithmetic for the certified five-node witness.
+witness = ["mpmath>=1.2"]
 
 [project.urls]
 Repository = "https://github.com/yueli901/endogenous-sue"
@@ -46,7 +47,6 @@ include = ["endogenous_sue*"]
 [tool.ruff]
 line-length = 108
 target-version = "py39"
-extend-exclude = ["archive"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP"]
@@ -55,8 +55,7 @@ select = ["E", "F", "W", "I", "B", "UP"]
 # The exhibit and tool scripts put the checkout on sys.path before importing the package, so that they
 # run from a clone nobody has pip-installed. Every import after that line is E402 by construction.
 "reproduction/*" = ["E402"]
-# The two hot kernels keep an index update and its guard on one line on purpose: the loop body is meant
-# to read as a single step. Splitting them would make the inner loop harder to check, not easier.
+# The two hot kernels keep an index update and its guard on one line, so the loop body reads as one step.
 "src/endogenous_sue/shortestpath.py" = ["E702"]
 "src/endogenous_sue/subnetwork.py" = ["E702"]
 

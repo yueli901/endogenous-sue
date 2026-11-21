@@ -86,9 +86,9 @@ def _contiguous_node_ids(tail, head, meta):
     """Renumber nodes to ``1..N`` when the file does not already, preserving order.
 
     Everything downstream indexes per-node arrays by ``id - 1``, which assumes the file numbers its nodes
-    from one. Munich numbers its by OpenStreetMap id, so that assumption indexes past the end of every
-    per-node array. Renumbering preserves order because TNTP lists centroids first and the convention that
-    a node below ``n_zones`` is a centroid is relied on throughout. The mapping is returned so that
+    from one; a file numbering its nodes by an external id, such as an OpenStreetMap id, is renumbered.
+    Renumbering preserves order because TNTP lists centroids first and the convention that a node below
+    ``n_zones`` is a centroid is relied on throughout. The mapping is returned so that
     :func:`parse_trips` can apply the identical one rather than derive its own.
     """
     if not len(tail):
@@ -119,8 +119,7 @@ def parse_trips(trips_path: str | Path, node_ids=None) -> tuple[int, np.ndarray]
     if zmap is None:
         # Refuse rather than guess. If the ids here are not 1..n_zones then they are the network's own
         # node ids, and only the network knows their order: a mapping derived from this file alone would
-        # number the origins by their own sort, attaching each origin's demand to a different node. That
-        # is silently wrong output, which is worse than a crash.
+        # attach each origin's demand to a different node.
         raw = [int(v) for v in re.findall(r"Origin\s+(\d+)", text)]
         if raw and (min(raw) < 1 or max(raw) > n_zones):
             distinct = sorted(set(raw))
@@ -150,17 +149,9 @@ def read_network(net_path: str | Path, trips_path: str | Path,
                  fft_floor: float = 0.0) -> tuple[dict, np.ndarray]:
     """Read a matched network and trips pair. Returns ``(net, od)``.
 
-    The two files each declare a zone count and they must agree. Where they do not, the trips file's
-    origin and destination ids do not index the network file's centroids, so nothing downstream can be
-    read as an assignment on this network: a demand matrix narrower than the zone set makes
-    ``od[:, d]`` raise for the zones past its edge, and one merely mislabelled would load silently onto
-    the wrong centroids, which is worse. Refused here, where both numbers are in hand for the first
-    time.
-
-    Every network of the reported corpus agrees, so this never fired until Munich was swept as a
-    held-out network: its ``_net`` file declares 742 zones and its trips file 284, and the mismatch
-    surfaced as an ``IndexError`` inside the inclusion scheme after the pre-flight had already warned
-    about it in words and continued anyway.
+    The two files each declare a zone count and they must agree, because otherwise the trips file's
+    origin and destination ids do not index the network file's centroids. A mismatch is refused here,
+    where both numbers are in hand.
     """
     net = parse_net(net_path, fft_floor=fft_floor)
     trips_zones, od = parse_trips(trips_path, node_ids=net.get("node_ids"))

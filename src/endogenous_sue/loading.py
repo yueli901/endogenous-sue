@@ -35,10 +35,9 @@ __all__ = ["LoadingReport", "absorbing", "load", "load_parallel", "load_destinat
 class LoadingReport:
     """Diagnostics from one loading pass, for callers that ask for them.
 
-    ``support_changes`` and ``flipped_flow_share`` are ``None`` when the pass could not measure them,
-    which is the case on the parallel path: it rebuilds every mask inside the kernel and keeps no cache,
-    so there is no previous mask to compare against. Recording zero there would read downstream as a
-    support that froze immediately, which is the opposite of not having looked.
+    ``support_changes`` and ``flipped_flow_share`` are ``None`` when the pass does not measure them, as
+    on the parallel path, which rebuilds every mask inside the kernel and keeps no previous mask to
+    compare against.
     """
 
     support_changes: int | None = None

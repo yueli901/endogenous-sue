@@ -1,8 +1,7 @@
 """Run the test suite without pytest.
 
 The tests are written in the ordinary pytest style, so ``python -m pytest tests`` is the normal way to run
-them. This runner exists so that the suite can also be run in an environment where pytest is not
-installed, which is the situation a reader is most likely to be in on a first checkout.
+them. This runner runs the same suite where pytest is not installed.
 """
 from __future__ import annotations
 
@@ -66,8 +65,7 @@ def main(argv=None):
             item = getattr(module, name)
             if (isinstance(item, type) and issubclass(item, unittest.TestCase)
                     and item.__module__ == module.__name__):
-                # Test classes, which pytest collects and an earlier version of this runner did not: it
-                # reported a suite with every class-based test silently left out as passing.
+                # Test classes, as pytest collects them.
                 outcome = _run_case(path.stem, item)
                 passed, failed, skipped = (passed + outcome[0], failed + outcome[1],
                                            skipped + outcome[2])

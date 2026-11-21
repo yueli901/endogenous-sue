@@ -1,14 +1,10 @@
-"""Resolve a sweep's cells, so a job array and the reported corpus cannot disagree.
+"""Resolve a job array's cell from the declarations in :mod:`endogenous_sue.config`.
 
-A job script that repeats the network names duplicates a declaration, and the copy drifts: the array this
-replaces ran an excluded network and never ran Austin, which is a reported row. Here the cells come from
-:mod:`endogenous_sue.config`, and an index outside the declared range is an error rather than a silently
-skipped cell.
+    python reproduction/tools/cells.py --list                 every exhibit and how many cells it declares
+    python reproduction/tools/cells.py consistency --count    the array size the job needs
+    python reproduction/tools/cells.py consistency 12         the network and grid value that index runs
 
-    python reproduction/tools/cells.py --list                 every sweep and how many cells it declares
-    python reproduction/tools/cells.py corpus --count         the array size the job needs
-    python reproduction/tools/cells.py corpus 3               the network that array index runs
-    python reproduction/tools/cells.py certificate_sweep 12   the network and dispersion that index runs
+An index outside the declared range is an error.
 """
 from __future__ import annotations
 
@@ -19,11 +15,9 @@ from pathlib import Path
 _ROOT = next(p for p in Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
 sys.path.insert(0, str(_ROOT / "src"))
 
-from endogenous_sue.config import CORPUS_CELLS, EXHIBIT_CELLS, PILOT_CELL
+from endogenous_sue.config import EXHIBIT_CELLS
 
-#: Every sweep a job array can index. The corpus array runs a whole network per task, so its cells are
-#: networks; every other exhibit is indexed cell by cell.
-SWEEPS = dict({"corpus": CORPUS_CELLS, "pilot": (PILOT_CELL,)}, **EXHIBIT_CELLS)
+SWEEPS = dict(EXHIBIT_CELLS)
 
 
 def main(argv=None) -> int:

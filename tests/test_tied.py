@@ -4,7 +4,6 @@ import numpy as np
 from endogenous_sue import witness
 from endogenous_sue.config import Settings
 from endogenous_sue.equilibrium import solve_inclusion
-from endogenous_sue.network import NetworkArrays
 from endogenous_sue.tied import contested_pairs, solve_tied
 from endogenous_sue.tied.atoms import build_groups, marginals, nested_atoms, ring_feasible
 
@@ -68,41 +67,3 @@ def test_a_group_is_an_edge_and_carries_at_most_two_orientations():
     items = [(0, 6), (1, 7)]                       # A->B and B->A, one edge, two orientations
     groups = build_groups(topo, items)
     assert len(groups) == 1 and groups[0].paired
-
-
-def test_the_envelope_diagnostic_counts_the_same_face_as_the_solver():
-    """The diagnostic and the face solver have to be reading one object.
-
-    ``contested_pairs`` consumes the window's per-destination intersection and union and nothing else,
-    which is the whole reason a window whose support identity never settles can still define one face.
-    ``reproduction/tools/envelope_diagnostic`` derives the same two from the packed masks the inclusion
-    scheme hands
-    its observer. If the two ever disagreed, the diagnostic would be answering a question the solver does
-    not ask, and its verdict on whether a cell is certifiable would mean nothing.
-    """
-    import sys
-    from pathlib import Path
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from reproduction.tools.envelope_diagnostic import _face
-
-    net, od = witness.network(), witness.demand()
-    result = solve_inclusion(net, od, 1.0, SETTINGS)
-    expected, _ = contested_pairs(result.masks())
-
-    topo = NetworkArrays.from_dict(net).topology()
-    base, union = {}, {}
-    for support in result.masks():
-        for d, mask in support.items():
-            packed = np.packbits(mask)
-            if d in base:
-                base[d] &= packed
-                union[d] |= packed
-            else:
-                base[d], union[d] = packed.copy(), packed.copy()
-
-    pairs, links, groups = _face(topo, base, union)
-    assert pairs == len(expected), f"diagnostic counted {pairs} contested pairs, solver {len(expected)}"
-    assert links <= pairs and groups <= links, ("a face cannot have more links than pairs, or more "
-                                                "groups than links")
-
-

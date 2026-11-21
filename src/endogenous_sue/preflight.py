@@ -1,19 +1,14 @@
 """What a run checks about its inputs before it spends anything on them.
 
-A sweep cell can run for hours. If the network it read is the wrong one, or its capacities are missing, or
-its demand cannot reach its destinations, the run still produces numbers and they are still wrong. These
-checks are cheap, they run first, and each prints the value it saw beside the threshold it is judged
-against, so a run started on bad input can be stopped in its first seconds rather than diagnosed from its
-output.
+The checks are cheap, run first, and print each value they saw beside the threshold it is judged
+against.
 
 Two kinds of check. *Inputs* -- the file exists, is non-empty, parses to the size it declares, and carries
-the demand it should. *Degeneracies* -- the elements the model has no answer for, each reported with what
-the solver will actually do with it, because a zero-capacity link is not an error to be raised but a cost
-that no longer increases with flow, and the reader needs to know how many there are.
+the demand it should. *Degeneracies* -- the elements the model treats specially, such as a zero-capacity
+link, each reported with what the solver does with it.
 
-The existence condition of the method itself is also checked here, before the solve and again after it:
-strictly increasing link cost is what makes the equilibrium unique on a frozen support, and it fails
-exactly where the representability clamp binds.
+Strictly increasing link cost, which makes the equilibrium unique on a frozen support, is checked here
+too, before the solve and again after it. It holds wherever the representability clamp does not bind.
 """
 from __future__ import annotations
 
@@ -38,7 +33,7 @@ __all__ = ["NetworkReport", "inspect_network", "cost_is_increasing", "report_lin
 
 @dataclass
 class NetworkReport:
-    """What one network looks like, and what about it the solver cannot answer for."""
+    """What one network looks like, and what is degenerate in it."""
 
     name: str
     n_nodes: int
@@ -69,21 +64,13 @@ class NetworkReport:
 def cost_is_increasing(arrays: NetworkArrays, x: np.ndarray) -> tuple[int, int, float]:
     """Where the cost has stopped increasing with flow, split by cause, and its smallest positive slope.
 
-    The equilibrium on a frozen support is unique because the cost is strictly increasing. Wherever the
-    derivative is zero that argument is gone, so this is the method's own validity condition, measured on
-    a returned flow and recorded rather than enforced.
+    The equilibrium on a frozen support is unique because the cost is strictly increasing, so this is
+    measured on a returned flow and recorded.
 
-    Two causes, and they are not interchangeable. A link with zero free-flow time has a cost that is
-    identically zero, so its derivative is zero at every flow: that is the zero-cost connector convention
-    the model already admits, and it is a property of the benchmark data rather than a numerical failure.
-    A link with positive free-flow time whose derivative has nonetheless reached zero is the
-    representability clamp binding, or the load ratio underflowing beneath it, and that is a real loss of
-    the uniqueness argument on a link the model means to be strictly increasing.
-
-    Reported separately because a single count conflates them. On Chicago-Sketch at mu=1, 772 of the 784
-    flat links carry flow and every one of them is a zero-free-flow-time connector touching a centroid;
-    Berlin-Tiergarten at mu=1 is 173 of 173 the same way; Anaheim, Sioux Falls and Eastern Massachusetts
-    have none at all, and none of them has a zero-free-flow-time link.
+    Two causes are counted apart. A link with zero free-flow time has a cost that is identically zero,
+    the zero-cost connector convention of the benchmark data. A link with positive free-flow time whose
+    derivative has reached zero is the representability clamp binding, or the load ratio underflowing
+    beneath it.
 
     Returns ``(flat_by_convention, flat_despite_positive_cost, smallest_positive_derivative)``.
     """
@@ -103,10 +90,8 @@ def inspect_network(name: str, net: dict, od: np.ndarray,
 
     ``potential`` is the free-flow potential table when the caller already has it; it decides which
     origin-destination pairs no route can serve. Computed here when it is not supplied, unless the
-    network is larger than ``REACHABILITY_MAX_ZONES`` and no caller asked for it: that measurement is one
-    shortest-path pass per zone, which is the cost of a solver iteration, and a check meant to run in the
-    first seconds must not silently cost minutes. Where it is skipped the fields say so rather than
-    reading zero.
+    network is larger than ``REACHABILITY_MAX_ZONES`` and no caller asked for it, because the
+    measurement is one shortest-path pass per zone. Where it is skipped the fields record ``None``.
     """
     arrays = NetworkArrays.from_dict(net)
     topo = arrays.topology()
@@ -116,9 +101,8 @@ def inspect_network(name: str, net: dict, od: np.ndarray,
         from .shortestpath import potentials
         potential = potentials(topo, arrays.fft)
 
-    # The trips file can declare fewer zones than the network does. Indexing past the demand matrix
-    # would raise here, in a diagnostic, on a network the corpus does not even include; it is reported
-    # instead, because a demand matrix that does not cover the zones is exactly what this is for.
+    # The trips file can declare fewer zones than the network does, which is reported rather than
+    # raised.
     served = min(arrays.n_zones, od.shape[1])
     lost, pairs = (0.0, 0) if measure_reachability else (None, None)
     for d in range(served if measure_reachability else 0):
@@ -176,7 +160,7 @@ def inspect_network(name: str, net: dict, od: np.ndarray,
             f"{report.unit_capacity} of {report.n_links} links carry capacity exactly one and the "
             f"steepest exponent is {report.max_power:.2f}: this file folds capacity into the BPR "
             f"coefficient, so the cost is an unnormalised flow raised to that power rather than a load "
-            f"ratio. This is the corpus exclusion criterion")
+            f"ratio. This is the unit-capacity exclusion criterion")
     if report.clamp_ratio < REACHABLE_RATIO:
         report.warnings.append(
             f"the steepest exponent is {report.max_power:.2f}, so the representability clamp binds at a "
