@@ -786,7 +786,7 @@ class CertifiedWitnessTest(unittest.TestCase):
 
 
 class ConservationTest(unittest.TestCase):
-    """Section S6.9 states the conservation diagnostic over every certified cell."""
+    """Section S5.11 states the conservation diagnostic over every certified cell."""
 
     @staticmethod
     def _cells(*fields):

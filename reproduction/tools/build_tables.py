@@ -556,7 +556,7 @@ def regime_table():
                    else "none", sci(record.get("ue_relative_gap"), 1)]))
     for network, taus in without_verdict.items():
         print(f"% {network}: no certified verdict at tau = {', '.join(f'{tau:g}' for tau in taus)}")
-    # Chicago-Sketch's exclusion margin at the user-equilibrium cost, which Section S6 states, positive
+    # Chicago-Sketch's exclusion margin at the user-equilibrium cost, which Section S5 states, positive
     # under the declared reading of its zones (config.DEDICATED_CENTROID_NETWORKS).
     chicago = next((record for (name, _), record in cells.items() if name == "Chicago-Sketch"), None)
     if chicago is not None and _margin(chicago, "ue_excess_margin") is not None:
@@ -846,7 +846,7 @@ def headlines():
     macro("NEXACTCERTIFIED", sum(1 for record in certificates.values() if record.get("certified")))
     macro("NEXACTUNRESOLVED", sum(1 for record in certificates.values() if record.get("unresolved")))
     macro("NEXACTNOTCERT", sum(1 for kind in kinds if kind == "not certified"))
-    # The conservation diagnostic of Section S6.9 over every certified cell: the
+    # The conservation diagnostic of Section S5.11 over every certified cell: the
     # largest absolute node imbalance, in the units of the demand, and the largest l1 imbalance as a
     # share of the total demand. A certified row without the fields leaves both unstated, since a
     # largest value over some of the cells is not the value over all of them.

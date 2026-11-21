@@ -274,7 +274,7 @@ def fig3_set_diameter():
 #: the orange of slot 7: slots 4 and 5 fail the colour-vision validator beside the first four (slot 4 is
 #: Delta E 4.3 from slot 1 under protanopia, slot 5 0.4 from slot 2 under deuteranopia), and slot 7
 #: passes every separation check with them, worst pair unchanged at 9.9. Its contrast against the page,
-#: 2.81 to 1, asks for a second encoding, which the diamond and the tables of Section S6 give.
+#: 2.81 to 1, asks for a second encoding, which the diamond and the tables of Section S5 give.
 ARM_MARKS = (("fixed", PALETTE[1], "s"), ("practical", PALETTE[0], "o"), ("pathbased", PALETTE[2], "^"),
              ("exact", PALETTE[3], "x"), ("cg", PALETTE[7], "D"))
 
