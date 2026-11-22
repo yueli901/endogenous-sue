@@ -1,7 +1,7 @@
 # ES-SUE: stochastic user equilibrium with endogenous efficient subnetworks
 
-Code and results for *Endogenous Efficient Subnetworks in Stochastic User Equilibrium: Consistency, Phase
-Structure and Certification*, by Yue Li, Shujuan Chen, Yushi Tang and Ying Jin.
+Code and results for *Stochastic User Equilibrium with Endogenous Efficient Subnetworks*,
+by Yue Li, Shujuan Chen, Yushi Tang and Ying Jin.
 
 Dial's efficient subnetwork holds the links along which the cost to a destination strictly decreases.
 Under congestion it is a function of the flow, and at a tie it is set-valued. `endogenous_sue` solves the

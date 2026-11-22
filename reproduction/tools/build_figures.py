@@ -200,7 +200,7 @@ def fig2_naive_vs_damped():
         record = next((r for r in rows if r["network"] == network and r["mu"] == mu), None)
         contrast = record.get("contrast", {}) if record is not None else {}
         for scheme, colour, label in (("instantaneous", PALETTE[1], "naive strict-support iteration"),
-                                      ("damped", PALETTE[0], "averaged-cost (ours)")):
+                                      ("damped", PALETTE[0], "averaged-cost")):
             series = contrast.get(scheme, {}).get("support_changes")
             if not series or any(v is None for v in series):
                 continue
@@ -250,7 +250,8 @@ def fig3_set_diameter():
         if len(series) < 2:
             continue
         ax.plot([r["mu"] for r in series], [r["diameter_flow_relative"] for r in series],
-                "o-", ms=3.5, color=PALETTE[index % len(PALETTE)], label=display(network))
+                marker=NETWORK_MARKS[index % len(NETWORK_MARKS)], linestyle="-",
+                color=PALETTE[index % len(PALETTE)], label=display(network), **HOLLOW)
         plotted += 1
     if plotted == 0:
         plt.close(fig)
@@ -282,6 +283,9 @@ ARM_MARKS = (("fixed", PALETTE[1], "s"), ("practical", PALETTE[0], "o"), ("pathb
 #: exact route above its practical route. The markers are hollow, so a point under another stays visible.
 ARM_LAYER = {"practical": 3, "exact": 4}
 HOLLOW = dict(markersize=4, markerfacecolor="none", markeredgewidth=0.8)
+
+#: The marker of each network where a figure draws one series per network.
+NETWORK_MARKS = ("o", "s", "^", "D", "v", "P")
 
 
 def _with_column_generation(records: dict) -> dict:
@@ -605,7 +609,7 @@ def _trace_panel(ax, record, settled, network, tau):
     if sound:
         ax.plot([stage["seconds"] for stage in sound], [100.0 * stage["gap_to_ue"] for stage in sound],
                 marker="o", markersize=3.2, color=ours, zorder=4,
-                label="endogenous support (ours), loop stopped at the iteration count shown")
+                label="endogenous support, loop stopped at the iteration count shown")
     if unsound:
         ax.plot([stage["seconds"] for stage in unsound],
                 [100.0 * stage["gap_to_ue"] for stage in unsound], marker="o", markersize=3.6,
@@ -616,7 +620,7 @@ def _trace_panel(ax, record, settled, network, tau):
             ax.plot([sound[-1]["seconds"], end[0]], [100.0 * sound[-1]["gap_to_ue"], end[1]],
                     color=ours, linewidth=0.9, linestyle=(0, (1, 2)), zorder=2)
         ax.plot([end[0]], [end[1]], marker="D", markersize=4.2, color=ours, linestyle="none",
-                zorder=5, label="endogenous support (ours), loop run to its own stop test")
+                zorder=5, label="endogenous support, loop run to its own stop test")
 
     # Selected stages carry their iteration count, in ink and not in the series colour.
     below = next((stage for stage in sound
@@ -810,7 +814,7 @@ def fig7_budget():
         print("fig7_budget: no budget-trace row timed after compilation; nothing drawn")
         return False
     colour = {float(tau): TAU_RAMP[index % len(TAU_RAMP)] for index, tau in enumerate(TAU_GRID)}
-    fig, axes = _distance_grid(len(panels), canvas=1.0)
+    fig, axes = _distance_grid(len(panels))
     legend = {}
     for axis, (network, mine) in zip(axes.flat, panels):
         for multiple in (2.0, 5.0):
