@@ -722,7 +722,7 @@ def entropy_gap_flows(arrays: NetworkArrays, topo: Topology, od: np.ndarray, mu:
     """The entropy gap of any flow, in its divergence form, from the flow's split by destination.
 
     The certificate against the full-graph model holds for any flow whose destination flows deliver
-    the demand at its own cost (the corollary on the certificate for any flow, Section S4), with the
+    the demand at its own cost (the corollary on the certificate for any flow, Section S3), with the
     gap ``(1/mu)`` times the flow-weighted Kullback-Leibler divergence of the flow's link shares at each
     node from the full-graph link-choice probabilities at its cost. ``by_destination`` holds those flows,
     one row per zone, as the path-based solver returns them. For a loading on acyclic supports this is

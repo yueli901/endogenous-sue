@@ -15,16 +15,16 @@ keywords:
 authors:
   - family-names: Li
     given-names: Yue
-    affiliation: "Martin Centre for Architectural and Urban Studies, University of Cambridge"
+    affiliation: "Martin Centre for Architectural and Urban Studies and Centre for Smart Infrastructure and Construction, University of Cambridge"
   - family-names: Chen
     given-names: Shujuan
-    affiliation: "Martin Centre for Architectural and Urban Studies, University of Cambridge"
+    affiliation: "Martin Centre for Architectural and Urban Studies and Centre for Smart Infrastructure and Construction, University of Cambridge"
   - family-names: Tang
     given-names: Yushi
     affiliation: "Department of Biostatistics, Harvard T.H. Chan School of Public Health"
   - family-names: Jin
     given-names: Ying
-    affiliation: "Martin Centre for Architectural and Urban Studies, University of Cambridge"
+    affiliation: "Martin Centre for Architectural and Urban Studies and Centre for Smart Infrastructure and Construction, University of Cambridge"
 preferred-citation:
   type: article
   title: "Stochastic User Equilibrium with Endogenous Efficient Subnetworks"

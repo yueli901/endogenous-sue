@@ -1,8 +1,9 @@
-"""The five-node witness network of Example 1.
+"""The five-node witness network of the paper's Figure 1 and Section S2.2.
 
 A network small enough to enumerate exhaustively and large enough to carry the phenomenon: at moderate
 dispersion the strict map on it has no fixed point at all, so the equilibrium is necessarily a mixture.
-It is the paper's existence counterexample and the acceptance test for the tied-face solver.
+It is the paper's enumerated witness of strict non-existence and the acceptance test for the
+tied-face solver.
 
 Nodes are numbered 1..5 and named O, D, A, B, C, with O and D the two zones. Demand runs from O to D.
 """

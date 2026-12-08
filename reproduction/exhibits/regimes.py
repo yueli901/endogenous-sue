@@ -94,10 +94,10 @@ def deterministic_ties(topo, od, potential, free_flow_cost, tolerance):
 
     A tie is persistent when its gap is zero at every cost. One case can be read off a single
     potential, and it is the one counted: both ends at potential exactly zero. Such a node reaches the
-    destination along links of zero cost. Assumption 1 gives every road link a positive cost, so those
-    links are connectors of constant cost, the node stays at zero whatever the road links cost, and the
-    gap of a link joining two such nodes never moves. A tie that is persistent for another reason is
-    not recognised, so the count is a lower bound.
+    destination along links of zero cost. Assumptions 1 and 3 give every road link a positive cost, so
+    those links are connectors of constant cost, the node stays at zero whatever the road links cost,
+    and the gap of a link joining two such nodes never moves. A tie that is persistent for another
+    reason is not recognised, so the count is a lower bound.
 
     The gating is the tie inventory's (`certificate_sweep.tie_inventory`): eligible links, structural
     ties left out, destinations with demand. The untied margin is the smallest gap over the eligible
