@@ -65,6 +65,12 @@ tests/                the test suite
 docs/                 data sources, record schema, the tied-face record, vocabulary
 ```
 
+## Meet the author
+
+Built by **Yue Li**, a researcher in urban data science and AI at the University of Cambridge. Papers, code, talks and demos are collected at **[yueli.dev](https://yueli.dev)**.
+
+Project page: [yueli.dev/projects/es-sue](https://yueli.dev/projects/es-sue/)
+
 ## Citation and licence
 
 Citation metadata is in [`CITATION.cff`](CITATION.cff). The code is released under the MIT licence
